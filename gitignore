@@ -1,0 +1,42 @@
+# --- Secrets: JANGAN PERNAH commit API key ---
+.env
+*.env
+.env.*
+
+# --- Output & data hasil generate (besar, tidak perlu di-track) ---
+output_clips/
+outputs/
+*.mp4
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+!docs/**/*.png
+!docs/**/*.jpg
+
+# --- Model weights (besar, download terpisah, jangan commit ke git) ---
+*.pt
+*.onnx
+*.bin
+*.safetensors
+
+# --- Cache & log ---
+clipsai.log
+*.log
+_transcript_cache/
+__pycache__/
+*.pyc
+*.pyo
+
+# --- Python env ---
+venv/
+.venv/
+env/
+*.egg-info/
+
+# --- OS/editor junk ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
