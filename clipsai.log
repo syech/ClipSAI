@@ -2054,3 +2054,113 @@ ConnectionResetError: [WinError 10054] An existing connection was forcibly close
 2026-07-18 09:08:09,177 - WARNING - [AnyIO worker thread] - Hanya 0 klip valid. Menggunakan fallback...
 2026-07-18 09:08:09,177 - WARNING - [AnyIO worker thread] - [e9e75ede] Klip dibuang: mepet ujung video sumber setelah clamp (6946.8s-6946.8s)
 2026-07-18 09:08:09,177 - WARNING - [AnyIO worker thread] - [e9e75ede] Klip dibuang: mepet ujung video sumber setelah clamp (6946.8s-6946.8s)
+2026-07-18 09:10:44,596 - INFO - [MainThread] - STT backend = 'groq' (cloud, model=whisper-large-v3). Whisper lokal TIDAK dimuat - GPU/RAM lebih hemat.
+2026-07-18 09:10:45,097 - INFO - [MainThread] - HTTP Request: GET http://127.0.0.1:7860/gradio_api/startup-events "HTTP/1.1 200 OK"
+2026-07-18 09:10:45,136 - INFO - [Thread-2 (_do_normal_analytics_request)] - HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-initiated-analytics "HTTP/1.1 200 OK"
+2026-07-18 09:10:45,142 - INFO - [MainThread] - HTTP Request: HEAD http://127.0.0.1:7860/ "HTTP/1.1 200 OK"
+2026-07-18 09:10:45,392 - INFO - [Thread-4 (_do_normal_analytics_request)] - HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-launched-telemetry "HTTP/1.1 200 OK"
+2026-07-18 09:10:45,824 - INFO - [Thread-1 (version_check)] - HTTP Request: GET https://api.gradio.app/pkg-version "HTTP/1.1 200 OK"
+2026-07-18 09:11:03,067 - INFO - [AnyIO worker thread] - === JOB c69057f0 START (content_type=Podcast, duration_mode=60-90 detik (standar)) ===
+2026-07-18 09:11:27,932 - INFO - [AnyIO worker thread] - [c69057f0] Video downloaded: output_clips\clips\20260718_0911_Podcast_c69057f0\source.mp4
+2026-07-18 09:11:27,968 - INFO - [AnyIO worker thread] - [c69057f0] Video 847.014s -> target 5 klip (durasi_mode=60-90 detik (standar))
+2026-07-18 09:11:27,969 - INFO - [AnyIO worker thread] - Transcript cache HIT (76ba309dc243798585d5a31e_groq)
+2026-07-18 09:11:27,969 - INFO - [AnyIO worker thread] - [c69057f0] Chain fallback LLM: Groq -> Gemini -> Ollama (lokal)
+2026-07-18 09:11:27,969 - INFO - [AnyIO worker thread] - [c69057f0] Memakai jalur chunked (chain: Groq -> Gemini -> Ollama (lokal))
+2026-07-18 09:11:27,970 - INFO - [AnyIO worker thread] - [c69057f0] Ukuran chunk dibatasi ke 7000 karakter (profil aslinya 8000) supaya aman untuk semua backend di chain
+2026-07-18 09:11:27,970 - INFO - [AnyIO worker thread] - [c69057f0] Transkrip dibagi jadi 2 chunks (paralel 2 sekaligus)
+2026-07-18 09:11:27,970 - INFO - [AnyIO worker thread] - Chain fallback LLM untuk chunk analysis: Groq -> Gemini -> Ollama (lokal)
+2026-07-18 09:11:27,970 - INFO - [AnyIO worker thread] - Target 5 klip dari 2 chunk -> minta 4 klip/chunk
+2026-07-18 09:11:28,203 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:11:28,212 - ERROR - [chunk_1] - [Groq-LLM] Error permanen (model tidak tersedia/decommissioned/terlalu besar), TIDAK retry lagi (hemat request): Groq TPM budget penuh (9910/9600), perlu tunggu ~60s (> batas 12s) - alihkan ke backend lain
+2026-07-18 09:11:28,212 - ERROR - [chunk_1] - [Groq-LLM] Gagal memproses data secara permanen.
+2026-07-18 09:11:28,212 - WARNING - [chunk_1] - Chunk 2/2: backend Groq gagal (Groq gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:11:28,714 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:11:28,746 - WARNING - [chunk_0] - [Groq-LLM] Attempt 1 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97942, Requested 4507. Please try again in 35m15.936s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:11:29,335 - INFO - [chunk_1] - AFC is enabled with max remote calls: 10.
+2026-07-18 09:11:29,919 - INFO - [chunk_1] - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent "HTTP/1.1 404 Not Found"
+2026-07-18 09:11:29,920 - ERROR - [chunk_1] - [Gemini] Error permanen (model tidak tersedia atau kuota 0), TIDAK retry lagi (hemat request): 404 NOT_FOUND. {'error': {'code': 404, 'message': 'This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use a newer model for the latest features and improvements.', 'status': 'NOT_FOUND'}}
+2026-07-18 09:11:29,920 - ERROR - [chunk_1] - [Gemini] Gagal memproses data secara permanen.
+2026-07-18 09:11:29,921 - WARNING - [chunk_1] - Chunk 2/2: backend Gemini gagal (Gemini gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:11:30,778 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:11:30,865 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:11:30,865 - WARNING - [chunk_0] - [Groq-LLM] Attempt 2 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97940, Requested 7949. Please try again in 1h24m48.096s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:11:32,866 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:11:32,947 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:11:32,948 - WARNING - [chunk_0] - [Groq-LLM] Attempt 3 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97937, Requested 4507. Please try again in 35m11.616s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:11:32,948 - ERROR - [chunk_0] - [Groq-LLM] Gagal memproses data secara permanen.
+2026-07-18 09:11:32,948 - WARNING - [chunk_0] - Chunk 1/2: backend Groq gagal (Groq gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:11:33,258 - INFO - [chunk_0] - AFC is enabled with max remote calls: 10.
+2026-07-18 09:11:33,858 - INFO - [chunk_0] - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent "HTTP/1.1 404 Not Found"
+2026-07-18 09:11:33,859 - ERROR - [chunk_0] - [Gemini] Error permanen (model tidak tersedia atau kuota 0), TIDAK retry lagi (hemat request): 404 NOT_FOUND. {'error': {'code': 404, 'message': 'This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use a newer model for the latest features and improvements.', 'status': 'NOT_FOUND'}}
+2026-07-18 09:11:33,859 - ERROR - [chunk_0] - [Gemini] Gagal memproses data secara permanen.
+2026-07-18 09:11:33,860 - WARNING - [chunk_0] - Chunk 1/2: backend Gemini gagal (Gemini gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:11:40,006 - INFO - [chunk_1] - HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+2026-07-18 09:11:40,007 - INFO - [chunk_1] - Chunk 2/2: 4 momen ditemukan (attempt 1)
+2026-07-18 09:11:44,886 - INFO - [chunk_0] - HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+2026-07-18 09:11:44,886 - INFO - [chunk_0] - Chunk 1/2: 5 momen ditemukan (attempt 1)
+2026-07-18 09:11:45,024 - INFO - [AnyIO worker thread] - [c69057f0] Total momen ditemukan: 9
+2026-07-18 09:11:45,024 - WARNING - [AnyIO worker thread] - Hanya 0 klip valid. Menggunakan fallback...
+2026-07-18 09:11:45,024 - WARNING - [AnyIO worker thread] - [c69057f0] Klip dibuang: mepet ujung video sumber setelah clamp (847.0s-847.0s)
+2026-07-18 09:11:45,025 - WARNING - [AnyIO worker thread] - [c69057f0] Klip dibuang: mepet ujung video sumber setelah clamp (847.0s-847.0s)
+2026-07-18 09:11:45,025 - INFO - [AnyIO worker thread] - [c69057f0] 3 klip terbaik dipilih untuk rendering
+2026-07-18 09:11:45,048 - INFO - [AnyIO worker thread] - Hardware encoder NVENC terdeteksi, akan dipakai untuk rendering.
+2026-07-18 09:12:57,563 - INFO - [AnyIO worker thread] - [c69057f0] Clip 1 selesai: clip_01_score92.mp4
+2026-07-18 09:13:40,957 - INFO - [AnyIO worker thread] - [c69057f0] Clip 2 selesai: clip_02_score92.mp4
+2026-07-18 09:14:22,077 - INFO - [AnyIO worker thread] - [c69057f0] Clip 3 selesai: clip_03_score85.mp4
+2026-07-18 09:14:22,079 - INFO - [AnyIO worker thread] - [c69057f0] ✅ Berhasil membuat 3 klip viral (Podcast mode) dari 5 yang diminta (6 kandidat dibuang (durasi/duplikat)) - Job ID: c69057f0
+2026-07-18 09:14:22,086 - INFO - [AnyIO worker thread] - === JOB c69057f0 END ===
+2026-07-18 09:15:29,235 - INFO - [MainThread] - STT backend = 'groq' (cloud, model=whisper-large-v3). Whisper lokal TIDAK dimuat - GPU/RAM lebih hemat.
+2026-07-18 09:15:29,755 - INFO - [Thread-2 (_do_normal_analytics_request)] - HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-initiated-analytics "HTTP/1.1 200 OK"
+2026-07-18 09:15:29,757 - INFO - [MainThread] - HTTP Request: GET http://127.0.0.1:7860/gradio_api/startup-events "HTTP/1.1 200 OK"
+2026-07-18 09:15:29,789 - INFO - [MainThread] - HTTP Request: HEAD http://127.0.0.1:7860/ "HTTP/1.1 200 OK"
+2026-07-18 09:15:30,050 - INFO - [Thread-4 (_do_normal_analytics_request)] - HTTP Request: HEAD https://huggingface.co/api/telemetry/https%3A/api.gradio.app/gradio-launched-telemetry "HTTP/1.1 200 OK"
+2026-07-18 09:15:30,372 - INFO - [Thread-1 (version_check)] - HTTP Request: GET https://api.gradio.app/pkg-version "HTTP/1.1 200 OK"
+2026-07-18 09:16:17,161 - INFO - [AnyIO worker thread] - === JOB 9ba2b0c2 START (content_type=Podcast, duration_mode=60-90 detik (standar)) ===
+2026-07-18 09:16:38,142 - INFO - [AnyIO worker thread] - [9ba2b0c2] Video downloaded: output_clips\clips\20260718_0916_Podcast_9ba2b0c2\source.mp4
+2026-07-18 09:16:38,177 - INFO - [AnyIO worker thread] - [9ba2b0c2] Video 847.014s -> target 5 klip (durasi_mode=60-90 detik (standar))
+2026-07-18 09:16:38,177 - INFO - [AnyIO worker thread] - Transcript cache HIT (76ba309dc243798585d5a31e_groq)
+2026-07-18 09:16:38,178 - INFO - [AnyIO worker thread] - [9ba2b0c2] Chain fallback LLM: Groq -> Gemini -> Ollama (lokal)
+2026-07-18 09:16:38,178 - INFO - [AnyIO worker thread] - [9ba2b0c2] Memakai jalur chunked (chain: Groq -> Gemini -> Ollama (lokal))
+2026-07-18 09:16:38,178 - INFO - [AnyIO worker thread] - [9ba2b0c2] Ukuran chunk dibatasi ke 7000 karakter (profil aslinya 8000) supaya aman untuk semua backend di chain
+2026-07-18 09:16:38,179 - INFO - [AnyIO worker thread] - [9ba2b0c2] Transkrip dibagi jadi 2 chunks (paralel 2 sekaligus)
+2026-07-18 09:16:38,179 - INFO - [AnyIO worker thread] - Chain fallback LLM untuk chunk analysis: Groq -> Gemini -> Ollama (lokal)
+2026-07-18 09:16:38,179 - INFO - [AnyIO worker thread] - Target 5 klip dari 2 chunk -> minta 4 klip/chunk
+2026-07-18 09:16:38,413 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:16:38,413 - ERROR - [chunk_1] - [Groq-LLM] Error permanen (model tidak tersedia/decommissioned/terlalu besar), TIDAK retry lagi (hemat request): Groq TPM budget penuh (9910/9600), perlu tunggu ~60s (> batas 12s) - alihkan ke backend lain
+2026-07-18 09:16:38,413 - ERROR - [chunk_1] - [Groq-LLM] Gagal memproses data secara permanen.
+2026-07-18 09:16:38,414 - WARNING - [chunk_1] - Chunk 2/2: backend Groq gagal (Groq gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:16:38,845 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:16:38,923 - WARNING - [chunk_0] - [Groq-LLM] Attempt 1 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97583, Requested 7949. Please try again in 1h19m39.648s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:16:39,545 - INFO - [chunk_1] - AFC is enabled with max remote calls: 10.
+2026-07-18 09:16:40,257 - INFO - [chunk_1] - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent "HTTP/1.1 404 Not Found"
+2026-07-18 09:16:40,257 - ERROR - [chunk_1] - [Gemini] Error permanen (model tidak tersedia atau kuota 0), TIDAK retry lagi (hemat request): 404 NOT_FOUND. {'error': {'code': 404, 'message': 'This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use a newer model for the latest features and improvements.', 'status': 'NOT_FOUND'}}
+2026-07-18 09:16:40,258 - ERROR - [chunk_1] - [Gemini] Gagal memproses data secara permanen.
+2026-07-18 09:16:40,259 - WARNING - [chunk_1] - Chunk 2/2: backend Gemini gagal (Gemini gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:16:40,940 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:16:41,033 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:16:41,033 - WARNING - [chunk_0] - [Groq-LLM] Attempt 2 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97581, Requested 7949. Please try again in 1h19m37.92s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:16:43,034 - WARNING - [chunk_0] - [Groq-RateLimiter chunk 1/2] Estimasi token request (9910) >= safe budget (9600) - kemungkinan besar akan ditolak API karena ukuran, bukan soal waktu tunggu. Cek ukuran chunk.
+2026-07-18 09:16:43,130 - INFO - [chunk_0] - HTTP Request: POST https://api.groq.com/openai/v1/chat/completions "HTTP/1.1 429 Too Many Requests"
+2026-07-18 09:16:43,131 - WARNING - [chunk_0] - [Groq-LLM] Attempt 3 gagal karena: Error code: 429 - {'error': {'message': 'Rate limit reached for model `llama-3.3-70b-versatile` in organization `org_01kxp2aqtdfcqrptgm4bc8q3sf` service tier `on_demand` on tokens per day (TPD): Limit 100000, Used 97578, Requested 7949. Please try again in 1h19m35.328s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}. Mengulang dalam 2 detik...
+2026-07-18 09:16:43,131 - ERROR - [chunk_0] - [Groq-LLM] Gagal memproses data secara permanen.
+2026-07-18 09:16:43,131 - WARNING - [chunk_0] - Chunk 1/2: backend Groq gagal (Groq gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:16:43,435 - INFO - [chunk_0] - AFC is enabled with max remote calls: 10.
+2026-07-18 09:16:43,987 - INFO - [chunk_0] - HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent "HTTP/1.1 404 Not Found"
+2026-07-18 09:16:43,987 - ERROR - [chunk_0] - [Gemini] Error permanen (model tidak tersedia atau kuota 0), TIDAK retry lagi (hemat request): 404 NOT_FOUND. {'error': {'code': 404, 'message': 'This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use a newer model for the latest features and improvements.', 'status': 'NOT_FOUND'}}
+2026-07-18 09:16:43,987 - ERROR - [chunk_0] - [Gemini] Gagal memproses data secara permanen.
+2026-07-18 09:16:43,987 - WARNING - [chunk_0] - Chunk 1/2: backend Gemini gagal (Gemini gagal memproses chunk secara permanen) - coba backend berikutnya...
+2026-07-18 09:16:44,967 - INFO - [chunk_1] - HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+2026-07-18 09:16:44,967 - INFO - [chunk_1] - Chunk 2/2: 5 momen ditemukan (attempt 1)
+2026-07-18 09:16:49,451 - INFO - [chunk_0] - HTTP Request: POST http://127.0.0.1:11434/api/chat "HTTP/1.1 200 OK"
+2026-07-18 09:16:49,451 - INFO - [chunk_0] - Chunk 1/2: 5 momen ditemukan (attempt 1)
+2026-07-18 09:16:49,596 - INFO - [AnyIO worker thread] - [9ba2b0c2] Total momen ditemukan: 10
+2026-07-18 09:16:49,596 - WARNING - [AnyIO worker thread] - Hanya 0 klip valid. Menggunakan fallback...
+2026-07-18 09:16:49,596 - WARNING - [AnyIO worker thread] - [9ba2b0c2] Klip dibuang: mepet ujung video sumber setelah clamp (847.0s-847.0s)
+2026-07-18 09:16:49,596 - WARNING - [AnyIO worker thread] - [9ba2b0c2] Klip dibuang: mepet ujung video sumber setelah clamp (847.0s-847.0s)
+2026-07-18 09:16:49,596 - INFO - [AnyIO worker thread] - [9ba2b0c2] 3 klip terbaik dipilih untuk rendering
+2026-07-18 09:16:49,621 - INFO - [AnyIO worker thread] - Hardware encoder NVENC terdeteksi, akan dipakai untuk rendering.
+2026-07-18 09:18:03,527 - INFO - [AnyIO worker thread] - [9ba2b0c2] Clip 1 selesai: clip_01_score92.mp4
+2026-07-18 09:18:45,889 - INFO - [AnyIO worker thread] - [9ba2b0c2] Clip 2 selesai: clip_02_score92.mp4
+2026-07-18 09:19:27,374 - INFO - [AnyIO worker thread] - [9ba2b0c2] Clip 3 selesai: clip_03_score85.mp4
+2026-07-18 09:19:27,376 - INFO - [AnyIO worker thread] - [9ba2b0c2] ✅ Berhasil membuat 3 klip viral (Podcast mode) dari 5 yang diminta (7 kandidat dibuang (durasi/duplikat)) - Job ID: 9ba2b0c2
+2026-07-18 09:19:27,382 - INFO - [AnyIO worker thread] - === JOB 9ba2b0c2 END ===
