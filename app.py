@@ -142,7 +142,7 @@ def load_config(path: Path) -> dict:
 
     # --- PHASE B: Gemini cloud analysis (opsional, default aktif untuk pengujian) ---
     cfg["ai"].setdefault("llm_backend", "gemini")           # "gemini" (cloud, baru) atau "ollama" (lokal, lama)
-    cfg["ai"].setdefault("gemini_model", "gemini-2.5-flash-lite")
+    cfg["ai"].setdefault("gemini_model", "gemini-2.0-flash")
     cfg["ai"].setdefault("gemini_timeout_seconds", 90)
     cfg["ai"].setdefault("gemini_retries", 3)
     cfg["ai"].setdefault("gemini_retry_base_seconds", 2)
@@ -197,7 +197,7 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")  # sengaja TIDAK dari config.yaml 
 GROQ_LLM_MODEL = config['ai']['groq_llm_model']
 
 LLM_BACKEND = config['ai']['llm_backend']
-GEMINI_MODEL = config['ai'].get('gemini_model', 'gemini-1.5-flash')
+GEMINI_MODEL = config['ai'].get('gemini_model', 'gemini-2.0-flash')
 GEMINI_TIMEOUT_SECONDS = config['ai']['gemini_timeout_seconds']
 GEMINI_RETRIES = config['ai']['gemini_retries']
 GEMINI_RETRY_BASE = config['ai']['gemini_retry_base_seconds']

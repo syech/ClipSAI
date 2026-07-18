@@ -1,0 +1,349 @@
+[0.00s - 1.94s] Video ini yang kamu lihat sekarang
+[1.94s - 3.42s] Dited by Claude
+[3.42s - 5.82s] Entirely from end to end
+[5.82s - 7.16s] Saya membuat video editing system Claude yang paling keras
+[7.16s - 9.72s] Di-in Claude video editing system
+[9.72s - 10.60s] Di semua YouTube
+[10.60s - 13.22s] Dan semua yang saya perlu lakukan adalah mencetak footage raw
+[13.22s - 14.62s] Dan Claude melakukan yang lain
+[14.62s - 15.74s] Dan membuat semua cut
+[15.74s - 17.60s] Dan membuat semua dead space
+[17.60s - 20.06s] Dan bahkan menambahkan grafis motion yang sangat keren
+[20.06s - 21.90s] Seperti ini di sini
+[21.90s - 23.96s] Dan juga menambahkan visual dinamik
+[23.96s - 26.04s] Seperti ini di sini
+[26.04s - 27.20s] Dan juga menambahkan subtitle
+[27.20s - 29.34s] Seperti ini di bawah skrin
+[29.34s - 34.40s] right here. Now look, even if you've never coded or you've never edited a video in your life,
+[34.60s - 39.20s] don't worry, I'm gonna make this super duper simple. Just follow along with this tutorial
+[39.20s - 44.34s] and by the end, you will have Claude editing your videos while you sleep. So guys, let's not waste
+[44.34s - 49.70s] any time and let's get straight into the video. Alright guys, so before we get into the actual
+[49.70s - 57.20s] tutorial of the video, I am going to explain what this project is and how it all works. So basically,
+[57.20s - 62.92s] what this project is, is it's simply just a folder of files on your computer.
+[63.24s - 65.32s] Here it is right here, it's a video editor folder,
+[65.94s - 68.80s] just like any other normal cloud code project.
+[69.18s - 72.18s] And as you can see inside here, we have all the skills,
+[72.82s - 75.92s] we have all the code, we have all the markdown instructions,
+[76.30s - 80.40s] we have a bunch of different workflows, presets, packaging, and everything like that.
+[80.90s - 82.42s] So that's what this project is.
+[82.42s - 89.98s] Ini hanya folder besar dari file yang memiliki semua alat dan instruksi untuk Claude untuk melakukan apa yang perlu dilakukan dan mengedit video.
+[90.48s - 94.26s] Jadi, ada dua cara yang bisa Anda ikuti dengan video ini.
+[94.90s - 97.50s] Pertama, saya akan menutupi cara gratis, dan kemudian saya akan menutupi cara berharga.
+[98.08s - 103.32s] Jadi, jika Anda ingin membangun ini secara gratis, Anda harus bisa ikuti dengan video ini dan membangunnya sendiri.
+[103.32s - 105.52s] It might just take a little bit longer
+[105.52s - 108.72s] And it might not come out exactly in the polished way that I built
+[108.72s - 111.60s] Because I spent weeks, you know, building this
+[111.60s - 115.30s] Perfecting all the code and shipping it out for you guys
+[115.30s - 117.94s] So, what you can do if you want to build it for free
+[117.94s - 120.32s] You can start off just by taking a screenshot of like
+[120.32s - 123.02s] You should be able to just take a screenshot of this
+[123.02s - 124.12s] And give it to Claude
+[124.12s - 126.54s] And that'll kind of build out the entire scaffolding
+[126.54s - 129.08s] You can kind of follow along with the video and build as you go
+[129.08s - 130.70s] I'll explain how to build every step
+[130.70s - 153.36s] But if you're someone who values your time and you just want to get straight to it and have a system that I custom built that you just want to plug and play, get this cloud video editor working right away, then you can hit the first link down in the description or the pinned comment to go to my school community, click on the classroom tab and there's this cloud video editor, you click here, and then there's this lesson that says download the folder, it's right here.
+[153.36s - 161.32s] So, this is the secret sauce zip file that has all of the custom built code markdown in this entire project.
+[161.60s - 164.50s] So, you can just download this and it'll work straight out of the box.
+[164.60s - 167.50s] You don't need to build anything yourself. Everything is already done for you.
+[167.68s - 171.98s] So, now I'm going to quickly explain the seven stages and how this entire system works.
+[172.22s - 174.18s] So, basically the first step is intake.
+[174.60s - 181.08s] So, you record a raw clip, you drop it into the folder or just tell Claude like, hey, here's the raw footage.
+[181.08s - 183.52s] and then it's going to start on the rough cut.
+[183.74s - 185.34s] For the rough cut, we're using
+[185.34s - 187.62s] WhisperX to transcribe the entire
+[187.62s - 189.40s] raw footage, and
+[189.40s - 191.02s] from the transcription,
+[191.74s - 193.76s] it basically cuts out all the silences,
+[194.08s - 195.48s] cuts out all the bad takes,
+[195.68s - 197.78s] all the filler, it polishes up the audio
+[197.78s - 199.26s] even, and it basically,
+[199.60s - 201.48s] you know, based on the transcript,
+[201.74s - 203.58s] it decides where to cut and makes the script
+[203.58s - 205.28s] of the video. Next step is graphics,
+[205.62s - 207.30s] so you just say, hey, do the graphics,
+[207.56s - 209.62s] and it's going to plan a graphic
+[209.62s - 212.50s] for each segment of the video and then create the graphics.
+[212.72s - 215.68s] The core engine that we're using for graphics is HyperFrames,
+[215.88s - 219.82s] and if you want the HyperFrames repo, that is also free on the internet.
+[220.34s - 222.68s] That will also be linked down in the description.
+[223.06s - 225.10s] And so once it does a first pass over the graphics,
+[225.24s - 227.34s] the next step is to kind of refine it from there.
+[227.58s - 230.48s] So from there, you can kind of go one by one through each of the graphics
+[230.48s - 234.74s] and say, hey, move this to the left, change this to a flowchart graphic,
+[234.94s - 238.56s] or let's add this certain logo or PNG inside here.
+[238.56s - 243.60s] You kind of manually kind of prompt it to get the graphics really dialed in.
+[243.78s - 248.56s] This step really makes the whole difference between AI slop versus like an actually good edited video.
+[249.06s - 251.66s] And it's going to require some prompting on your end.
+[251.86s - 252.88s] Next, we do the captions.
+[253.36s - 256.22s] So, if it's a short form video, then you want captions.
+[256.46s - 258.56s] If it's a long form video, this step doesn't really apply.
+[258.90s - 259.96s] Pretty self-explanatory there.
+[260.30s - 261.62s] Next, you can add background music.
+[261.84s - 263.08s] Another super easy step.
+[263.22s - 264.96s] It literally just throws in background music.
+[264.96s - 270.26s] You can point it to a file like, hey, I want this song as background music, and then it just puts it over.
+[270.46s - 272.20s] And then the last step is to export it.
+[272.56s - 277.96s] So, basically it just makes a copy of the final, you know, edited video in your downloads folder.
+[278.26s - 282.14s] Now, here's a bunch of the custom stuff that I built in on top of the HyperFrames engine.
+[282.50s - 284.94s] We have three different format presets.
+[285.36s - 289.64s] So, we have a preset for short form explainer videos where it's like the graphics are on the top half,
+[290.22s - 293.00s] your face is on the bottom half, and then we have the captions in the middle.
+[293.00s - 294.94s] And then we have a TikTok raw style.
+[295.40s - 296.72s] So it's like text hook.
+[296.96s - 299.14s] And then it's basically just a raw cut with some captions.
+[299.52s - 301.66s] And then we also have a long form preset.
+[301.98s - 305.36s] Which is basically like the intro that you just watched on this video.
+[305.58s - 310.40s] And again, a bunch of different skills, engine, and presets that I custom built into this.
+[310.52s - 313.02s] Took me a long, long time to get it all dialed in.
+[313.22s - 315.56s] In a nutshell, that's pretty much how this whole project works.
+[315.76s - 316.40s] And what it is.
+[316.52s - 317.80s] If you want to build it for free, you can.
+[317.80s - 320.76s] But if you just want to get straight to it.
+[320.76s - 323.76s] dan mendapatkan proyek yang dibuat secara langsung
+[323.76s - 326.76s] Anda bisa bergabung dengan komunitas sekolah saya di link pertama
+[326.76s - 329.76s] di deskripsi. Jadi dengan penelitian seluruhnya
+[329.76s - 345.73s] kita bisa mulai tutorialnya mari kita mulai membangun ini Baiklah jadi kita berada di Claude dan mari kita membangun Jadi jika Anda adalah school community then you just going to go here download the folder click this click download It going to give you the zip file You can open it up and then double click to unzip
+[346.21s - 350.81s] And it's already ready to go right here. You can just move it to wherever you want.
+[350.97s - 351.97s] I have a projects folder.
+[352.79s - 359.19s] But if you're doing this for free, then what you want to do is just right click, create a new folder.
+[359.19s - 362.51s] and then you're going to name it video-editor
+[362.51s - 364.69s] and then we're going to start from there.
+[364.97s - 367.73s] So now we open up Claude, we're going to click down here,
+[367.91s - 369.03s] we're going to click open folder,
+[369.29s - 372.81s] and then we're going to find that project folder that we just created or downloaded.
+[373.43s - 375.51s] So I'm going to click that, click open,
+[376.13s - 378.75s] and if you're doing this for free, you're working with a blank folder,
+[378.87s - 381.57s] the first thing we need to do is install hyperframes.
+[381.99s - 383.85s] Again, if you paid for this in my school community,
+[383.85s - 386.71s] it already has everything installed, you don't need to do anything like that.
+[386.71s - 391.07s] Tapi jika Anda melakukan ini secara gratis, Anda akan membutuhkan link ini dan memberikannya kepada Claude dan mengatakan,
+[391.13s - 393.09s] hey, kita perlu menginstalasi mesin HyperFrames.
+[393.61s - 399.47s] Ada beberapa prerequisites lain yang perlu Anda download, seperti WhisperX, FFmpeg,
+[399.89s - 404.81s] dan jika Anda download proyek dari sekolah, semua akan membawa Anda melaluinya dengan sangat secara langsung.
+[405.17s - 411.31s] Jadi, pastikan Anda memiliki dependensi dan instalasi dasar yang terkawal, HyperFrames, WhisperX, FFmpeg,
+[411.39s - 412.31s] apa-apa yang Anda mungkin butuhkan.
+[412.47s - 414.31s] Itu saja yang Anda perlu lakukan untuk penyelesaian.
+[414.31s - 417.01s] It's very minimal, should only take like 5 to 10 minutes
+[417.01s - 420.35s] So I'm gonna go to my actual project here
+[420.35s - 422.91s] Open it up and we're gonna start in here
+[422.91s - 426.33s] So the first thing to do is find your raw footage
+[426.33s - 430.97s] So here I have this raw clip of me doing the YouTube intro
+[430.97s - 433.07s] This is the one that you were just watching
+[433.07s - 434.35s] Here's the raw footage
+[434.35s - 437.75s] And you can see it's a 4 minute and 10 long raw clip
+[437.75s - 439.59s] I made a lot of mistakes
+[439.59s - 442.13s] I had a lot of silences and stuff
+[442.13s - 448.25s] Dan saya akan berjalan-jalan seluruh proses edit intro yang Anda lihat di awal.
+[448.53s - 451.27s] Jadi Anda akan melihat bagaimana sosej dibuat.
+[451.65s - 455.43s] Baiklah, saya akan mengekori clip ini.
+[455.77s - 457.79s] Saya akan menekan Command Option C.
+[458.23s - 459.53s] Saya hanya ingin mengopi path file.
+[460.31s - 461.71s] Dan kemudian saya akan mengekori ini.
+[462.45s - 468.39s] Dan kemudian saya akan menekan Start a New Project for this raw clip.
+[468.39s - 470.43s] Dan mari kita buat cut rough.
+[470.43s - 478.23s] Cut and just for maximum like highest quality results. I'm gonna put it on Ultra code. Although I
+[478.23s - 483.39s] really don't think it's necessary. I've been playing around with it on just extra effort and
+[483.39s - 489.03s] that'll do the trick but I'm just gonna put on Ultra code. I'm gonna send off this prompt and
+[489.03s - 493.77s] this is probably gonna take about I'd say probably like 10 to 15 minutes. So I'm just gonna pause and
+[493.77s - 499.83s] come back when it's done. Okay so it looks like that just got done and finished up and as you can
+[499.83s - 504.99s] It trimmed it all the way down from 4 minutes 10 seconds to only 47 seconds.
+[505.19s - 511.11s] And if we click this right here, we are able to look at a preview of what it did for the cuts.
+[511.31s - 515.89s] So I just watched that over and it pretty much did it perfectly.
+[516.35s - 519.27s] In fact, I don't even need to make any more changes.
+[519.45s - 521.29s] I think it just got it first try.
+[521.47s - 524.05s] It cut out like exactly the parts that I need.
+[524.05s - 532.63s] and yeah maybe I'll put a I'll download this and show you guys what the rough cut looked like so
+[532.63s - 537.07s] that you can watch it over and decide for yourself this video that you're watching right now was
+[537.07s - 544.03s] edited by Claude entirely from end to end I built the most cracked dialed in Claude video editing
+[544.03s - 549.61s] system on all of YouTube and all I have to do is drop in raw footage and Claude does the rest it
+[549.61s - 556.63s] all the cuts, it trims out all the dead space, and it even adds really dope motion graphics like this one right over here.
+[556.73s - 564.69s] It can also add dynamic visuals like this one right over here, and it does subtitles too, like these at the bottom of the screen right here.
+[564.81s - 571.99s] Now look, even if you've never coded or you've never edited a video in your life, don't worry, I'm gonna make this super duper simple.
+[572.13s - 577.55s] Just follow along with this tutorial, and by the end, you will have Claude editing your videos while you sleep.
+[577.55s - 580.49s] Jadi, guys, jangan berlalu waktu dan mari kita mulai video.
+[607.55s - 614.05s] Kita menggunakan WhisperX dengan timestamp level kata-kata yang memungkinkan untuk membuat cut yang sangat persis seperti itu.
+[614.05s - 616.05s] Tapi ya, ini sangat bagus.
+[616.05s - 619.55s] Cut yang bagus dari awal, jadi kita siap untuk bergerak ke langkah selanjutnya.
+[619.55s - 621.55s] Langkah selanjutnya adalah grafis.
+[621.55s - 624.55s] Saya memulai chat baru,
+[624.55s - 628.55s] hanya untuk memperlihatkan konteks, karena kita tidak perlu konteks sebelumnya.
+[628.55s - 631.55s] Dan kita akan mulai bekerja dengan grafis.
+[631.55s - 634.55s] Kita ingin memastikan cut keras terdekat sebelum kita bergerak ke grafis.
+[634.55s - 637.05s] Karena akan sulit untuk mengubahnya kemudian.
+[637.05s - 641.29s] dan saya hanya perlu mengatakan sekarang adalah menulis grafis sekarang oke, dia bertanya saya
+[642.33s - 646.97s] jelasnya youtube ya, menulis, mungkin akan membutuhkan waktu yang sangat lama, mungkin akan
+[646.97s - 652.65s] membutuhkan hampir 30 menit, sekarang pukul 2.01 p.m. sekarang saya akan berjalan ke sana, biarkan ini berjalan, kita akan kembali
+[652.65s - 657.21s] ketika sudah selesai dan kita akan lihat berapa waktu, baiklah, jadi kita kembali dan ini selesai 7 menit
+[657.21s - 662.49s] lalu, jadi itu membutuhkan sekitar 22 menit, 22 menit untuk seluruh grafis yang telah dilakukan dan mari kita lihat
+[662.49s - 666.47s] Oke, dia menang.
+[666.47s - 669.65s] Dan ini agak lembut.
+[676.65s - 679.75s] Oh saya suka itu
+[686.39s - 687.29s] Sangat keren.
+[688.43s - 689.99s] Jadi, itu pas pertama yang cukup bagus.
+[690.51s - 691.21s] Saya sangat suka.
+[691.49s - 693.23s] Saya pikir semua yang kita perlu lakukan sekarang adalah
+[693.23s - 695.53s] mengubah beberapa hal-hal dan melakukan pas kedua,
+[696.05s - 697.11s] yang akan berikutnya.
+[697.11s - 698.13s] Tapi untuk pas pertama,
+[698.13s - 705.51s] draft graphics pass that is pretty darn good all right now comes time for the second pass over the
+[705.51s - 711.93s] graphics and this is where we're going to need to fix a couple things and just tell it kind of the
+[711.93s - 717.39s] direction that we want to go here so let's start off with the first one obviously it's up here and
+[717.39s - 723.15s] I think it should probably be down here at the bottom all right so for the very first graphic
+[723.15s - 728.95s] Saya pikir mari kita ubah warna ke warna Claude, warna orange Claude.
+[729.83s - 733.89s] Dan kemudian, bisa kita tambahkan PNG dari masalah Claude?
+[734.19s - 735.87s] Saya pikir kita sudah memiliki itu di aset kita.
+[737.17s - 740.99s] Dan kemudian, bisa kita juga membuatnya sedikit lebih kecil?
+[741.27s - 745.21s] Dan kita juga harus memindahkannya ke bawah skrin, karena sekarang itu menutup wajah saya.
+[745.33s - 745.93s] Itu di depan kepala.
+[746.55s - 748.89s] Jadi, mari kita pindahkannya ke bawah, membuatnya sedikit lebih kecil,
+[748.89s - 753.75s] color make the color changes and also add in maybe like an animated bouncing and glowing
+[753.75s - 760.59s] Claude mascot guy so you simply just send off a prompt like that and again it's gonna take some
+[760.59s - 765.75s] time to edit it shouldn't take too long because instead of rendering the entire video over again
+[765.75s - 771.33s] I built it in a specific way this took a lot of troubleshooting and and building on my part but
+[771.33s - 776.79s] instead of rendering the entire video all over again it should be a little bit faster because
+[776.79s - 780.79s] karena itu hanya bagian pertama yang perlu direnderingkan, karena itu saja bagian yang kita buat perubahan
+[780.79s - 784.79s] dan itu adalah hal tertentu yang saya buat dalam proyek ini yang sangat membantu
+[784.79s - 788.79s] oke, wow, itu sebenarnya cukup cepat
+[788.79s - 792.79s] oke, itu hanya membutuhkan sekitar 3 menit, mungkin sekitar 3,5 menit
+[792.79s - 794.79s] tapi mari kita lihat sekarang
+[797.79s - 800.79s] ya, terlihat bagus, saya suka, saya suka itu banyak
+[800.79s - 804.79s] jadi, bagus, pada dasarnya apa yang akan saya lakukan sekarang
+[804.79s - 809.79s] Saya akan mengembalikan seluruh video yang lain, dan mencoba untuk mengedit grafik satu demi satu.
+[809.79s - 816.79s] Saya yakin kalian bisa menambahkan semua perubahan yang kalian inginkan dalam satu prompt.
+[816.79s - 820.79s] Dan saya yakin kalian bisa menambahkan semua perubahan dalam satu prompt.
+[820.79s - 822.79s] Kalian mungkin bisa melakukannya juga.
+[822.79s - 824.79s] Tapi saya akan mengembalikan dan memperbaiki grafik lainnya.
+[824.79s - 826.79s] Itu cukup cepat dan mudah.
+[826.79s - 830.79s] Tidak ada sakit kepala. Jadi, mari kita lanjutkan dan memperbaiki grafik lainnya.
+[830.79s - 833.79s] Baik, guys. Waktunya sekarang 4.30.
+[833.79s - 839.15s] Jadi, saya membutuhkan sekitar 2 jam untuk mengedit, membuat perubahan kembali dan kembali.
+[839.33s - 843.67s] Yang saya katakan cukup bagus, terutama untuk kualitas editing.
+[844.45s - 847.41s] Ada yang mungkin berpikir, oh, brengsek, itu sangat panjang, 2 jam.
+[847.89s - 852.77s] Tapi benar, teman, jika Anda berpikir tentangnya, saya tidak pernah bisa mengedit semua hal ini sendiri.
+[853.03s - 856.37s] Saya pikir, jujur, hanya bagian ini akan membutuhkan 2 jam untuk saya.
+[856.45s - 860.97s] Dengan semua animasi dan segalanya yang saya lakukan, saya masih pikir itu sangat, sangat menyerah waktu.
+[860.97s - 864.09s] Jika kamu tidak tahu bagaimana untuk mengedit, maka kamu tidak bisa melakukannya.
+[864.65s - 869.29s] Itu akan membutuhkan 5 hari untuk belajar bagaimana untuk mengedit, dan kemudian mengedit video.
+[869.79s - 873.53s] Bahkan untuk saya, saya tahu bagaimana untuk mengedit, tapi saya tidak tahu bagaimana untuk melakukan grafis ini.
+[873.77s - 876.53s] Dan saya masih pikir itu menolong saya sejumlah waktu.
+[876.59s - 878.25s] Dan hasilnya juga menarik.
+[878.65s - 880.29s] Dan saya tidak perlu menghabiskan waktu yang lama.
+[880.51s - 882.75s] Saya hanya ingin membuatnya super dialed.
+[882.99s - 886.07s] Sejujurnya, saya bisa tinggalkan banyak hal dan melakukannya lebih cepat.
+[886.07s - 890.71s] Ini mungkin hanya bergantung pada video yang Anda lakukan, tapi hanya membutuhkan 1-2 jam.
+[890.71s - 896.19s] Saya pikir untuk mengedit video seperti ini, untuk saya, itu membutuhkan 4-5 jam.
+[896.19s - 902.01s] Jadi saya pikir itu adalah penyelamat waktu yang besar, terutama bagi mereka yang tidak tahu mengedit.
+[902.17s - 907.25s] Pada dasarnya, kami hanya melakukan, saya berkata, baiklah, ganti zoom, untuk takeover kami bisa mulai sedikit lebih awal,
+[907.73s - 913.63s] ganti ini, itu memberikan saya draft, ganti ini, memberikan saya draft, ganti, draft, ganti, draft.
+[914.09s - 916.35s] Dan itu cukup cepat untuk membuat semua edit.
+[917.25s - 919.73s] Jadi itu adalah pengalaman editing yang sangat bagus untuk saya.
+[919.73s - 922.19s] That was the intro of this YouTube video.
+[922.29s - 928.31s] So you literally just kind of watched me literally make the intro to this video that you just watched.
+[928.55s - 930.79s] And it was done entirely in Claude.
+[930.91s - 935.09s] I didn't touch Premiere at all just for the intro section of this video.
+[935.39s - 936.95s] So that's pretty much what you got to do.
+[937.05s - 940.37s] Just keep making changes until you get done with the result that you like.
+[940.55s - 941.43s] And we're done with that.
+[941.55s - 942.83s] So now we can move on to the next step.
+[943.05s - 946.61s] All right guys, so the next step in the process is adding captions.
+[946.61s - 955.05s] Sekarang, ini hanya bergantung jika Anda memiliki video dalam bentuk pendek, karena video dalam bentuk panjang tidak memerlukan caption.
+[955.23s - 958.13s] Atau jika ada caption, maka itu lebih dari langkah grafis.
+[958.83s - 969.11s] Tapi untuk video dalam bentuk pendek, biasanya Anda melakukan grafis top half, bottom half dulu, kemudian Anda menambahkan caption di atas, di tengah, seperti ini.
+[969.11s - 972.83s] So you can see in this example, this is like a short form video that I edited.
+[973.31s - 978.09s] It has all the graphics and we're just doing the captions in the middle just like that.
+[978.51s - 979.99s] The process here is really simple.
+[980.37s - 985.79s] So if you're working on a short form video, whether it's a TikTok raw style or if it's a short form explainer like this,
+[986.39s - 988.87s] literally all you need to do is just say, okay, let's add captions now.
+[989.19s - 991.47s] And then it's going to add all the captions.
+[991.83s - 998.95s] Again, there are preset templates baked in to the project that I made if you downloaded it in my paid school community.
+[999.11s - 1019.14s] Jadi saya memiliki template yang sudah dibuat tapi jika Anda membangunnya sendiri Hyperframes sudah memiliki kemampuan Caption Embedded Anda hanya perlu membangun preset Anda sendiri Dan sedikit you If you building this yourself for free The preset that I use Uses CoolVetica as the font
+[1019.14s - 1020.78s] That's like low-key ball knowledge
+[1020.78s - 1022.48s] CoolVetica
+[1022.48s - 1023.94s] CoolVetica is a great font
+[1023.94s - 1026.76s] And basically what I did is just
+[1026.76s - 1033.26s] I have the black text box behind the words
+[1033.26s - 1035.70s] And then I just have the words kind of animate in
+[1035.70s - 1041.98s] So as you can see they kind of just animate in like that as I speak them
+[1041.98s - 1044.94s] And it's able to do that because we already transcribed it
+[1044.94s - 1046.00s] We already have the transcription
+[1046.00s - 1048.30s] So we don't need to re-transcribe anything
+[1048.30s - 1049.94s] We're simply just animating in the captions
+[1049.94s - 1051.90s] It's very similar to how we do the graphics
+[1051.90s - 1053.72s] So not much to say here
+[1053.72s - 1056.10s] All you need to really say is just add captions in
+[1056.10s - 1060.94s] So the final final step here is to add in background music
+[1060.94s - 1064.42s] Now if you have Premiere Pro or any other editing software
+[1064.42s - 1066.46s] Obviously you can just drag it in and do it that way.
+[1066.52s - 1068.48s] It's probably honestly probably faster easier.
+[1068.88s - 1070.86s] But I decided to bake this feature in.
+[1071.12s - 1072.20s] So let's do it.
+[1072.38s - 1073.90s] The first thing I'm going to do is go in finder.
+[1074.16s - 1077.00s] And find my background music that I want to use.
+[1077.26s - 1079.36s] And that's going to be melting glass.
+[1079.92s - 1081.90s] More ball knowledge for you guys.
+[1082.12s - 1085.02s] So I'm just going to do command option C.
+[1085.94s - 1087.20s] And that's going to copy the path.
+[1087.30s - 1088.44s] I'm going to paste the path in here.
+[1088.84s - 1092.34s] And I'm going to say add in this background music.
+[1092.34s - 1097.34s] Dan saya pikir secara default dia tahu bagaimana menulisnya, tapi saya akan mencari yang menentukan.
+[1097.34s - 1101.34s] Mari kita coba "-18".
+[1101.34s - 1107.34s] Oke, jadi saya memainkannya beberapa kali dan akhirnya saya mencapai "-23".
+[1107.34s - 1110.34s] Saya pikir untuk musik latar ini secara spesifik itu sempurna.
+[1110.34s - 1112.34s] Saya inginnya hampir saja di latar sana.
+[1112.34s - 1117.34s] Dan saya pikir kita akhirnya bagus. Jadi saya pikir ini sudah selesai sekarang.
+[1117.34s - 1120.34s] Dan sebagai langkah akhir, kita sudah selesai.
+[1120.34s - 1126.74s] all done so i can just say something like this all right we are finally done with this edit i
+[1126.74s - 1132.02s] think it's good to go let's go ahead and export it okay bet that was really quick so yeah as you can
+[1132.02s - 1139.14s] see in my downloads folder here it is and there is also a copy in the actual project folder here
+[1139.14s - 1144.98s] as well in outputs right here and it also kept the entire project intact so that if we do need to re
+[1144.98s - 1146.98s] edit or change anything or
+[1146.98s - 1148.92s] reopen this project, we still can.
+[1149.08s - 1151.00s] It's not like I deleted all our progress
+[1151.00s - 1153.02s] by exporting. So yeah, we're
+[1153.02s - 1154.64s] all good to go. And
+[1154.64s - 1156.86s] that is the entire intro
+[1156.86s - 1159.00s] done from start to finish. You just
+[1159.00s - 1160.52s] watched me edit the entire intro
+[1160.52s - 1162.68s] that was at the beginning of this video.
+[1163.00s - 1164.98s] So guys, there you have it. That's a
+[1164.98s - 1167.16s] full video, 100% edited
+[1167.16s - 1169.04s] by Claude from start to finish.
+[1169.24s - 1171.02s] If you want to watch it over again, you can go
+[1171.02s - 1172.82s] back and watch the intro of this video because
+[1172.82s - 1174.88s] that's exactly what I put in there. Truly
+[1174.88s - 1180.22s] amazing isn't it i mean what a time that we live in and you know another great thing about this
+[1180.22s - 1185.52s] system is that it works with any model so you know as models continue to improve if we ever get
+[1185.52s - 1192.28s] fable back even then this system just automatically makes it that much better because it works with
+[1192.28s - 1196.90s] any model you could even probably use this with codex if you wanted to another fun fact is that
+[1196.90s - 1201.72s] if you're in my school community then you can take that finished video that you just edited and
+[1201.72s - 1208.98s] and immediately auto posted to all platforms Instagram Tik Tok YouTube shorts using the auto
+[1208.98s - 1214.14s] poster skill and speaking of school guys if you want the full plug and play files with all the
+[1214.14s - 1217.98s] custom skills and all the workflows that I built so that you can just plug and play this entire
+[1217.98s - 1223.02s] video editor system into your own business that'll be the first link down in the description below or
+[1223.02s - 1230.64s] in the pinned comment as well join my school go here go classroom go video editor and the folder
+[1230.64s - 1235.26s] is right here so that you can just download and get this running right away not only do you get
+[1235.26s - 1241.86s] the video editor system but you get all my other templates skills automations and content creation
+[1241.86s - 1246.84s] knowledge as well there's even a full Claude code course if you want to get started with Claude code
+[1246.84s - 1254.58s] I even have twice weekly group calls in here where I come on live twice a week and speak with all the
+[1254.58s - 1258.48s] members there's honestly not many people that join so you can get a lot of one-on-one time and I
+[1258.48s - 1263.86s] pretty much help you out with any problems you have whether it's building stuff in cloud or if you just have general questions
+[1263.86s - 1270.14s] business advice anything at all again if you want to build it for free you totally can one big tip that I would recommend is just
+[1270.14s - 1275.92s] take the transcript of this YouTube video plug it into cloud and I already gave you the screenshot and everything earlier in the video
+[1275.92s - 1281.82s] so that should be enough for you to build out the basic structuring and get it working and editing videos for you
+[1281.82s - 1285.16s] Saya telah menghabiskan banyak jam di sini,
+[1285.40s - 1287.76s] hampir dua minggu langsung,
+[1288.32s - 1291.26s] dan hampir membunuh saya,
+[1291.40s - 1292.38s] tapi kerja saya sudah selesai.
+[1292.74s - 1293.44s] Dan untuk jujur,
+[1293.70s - 1294.38s] menurut saya,
+[1294.96s - 1301.64s] saya pikir ini adalah sistem edit video Claude yang terbaik yang pernah saya lihat di internet.
+[1302.24s - 1302.94s] Dan saya tahu,
+[1303.06s - 1304.86s] karena ketika saya membuat video ini,
+[1304.86s - 1309.68s] saya mencari video-video oleh Nate Herc, Nick Sarayev, Chase,
+[1309.86s - 1310.88s] seperti semua orang AI.
+[1310.88s - 1316.40s] guys I was looking to see what their editing systems were Nate hurted one but it's kind of
+[1316.40s - 1323.48s] like basic genuinely I think this is probably the best Claude video editing system that has been
+[1323.48s - 1327.98s] built by anyone and published by anyone that I've seen on the internet so far if you find a better
+[1327.98s - 1333.32s] one let me know in the comments down below I would love to know trust me so again guys if you want the
+[1333.32s - 1338.42s] full thing first link down in the description or in the pinned comment down below hopefully I see you
+[1338.42s - 1340.42s] Terima kasih telah menonton!
