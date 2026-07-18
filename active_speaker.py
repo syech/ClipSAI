@@ -219,12 +219,16 @@ def _get_reliable_fps(cap: cv2.VideoCapture, video_path: str) -> float:
     return 30.0
 
 
-def track_and_crop(input_video: str, output_video: str, face_interval: int = 4, smoothing: float = 0.03) -> bool:
+def track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
+                   smoothing: float = 0.03, target_w: int = 1080, target_h: int = 1920) -> bool:
     """
     Melacak SEMUA wajah dengan YOLOv8 (Smart Frame-Skipping untuk kecepatan render),
     memilih "active speaker" lewat heuristik motion area mulut + hysteresis, lalu
-    crop kamera vertikal (9:16) mengikuti wajah tersebut dengan Exponential Moving
-    Average (EMA) untuk kelancaran gerakan.
+    crop kamera mengikuti wajah tersebut dengan Exponential Moving Average (EMA)
+    untuk kelancaran gerakan.
+
+    Dimensi output diatur lewat target_w x target_h (mendukung 9:16, 16:9, 1:1, 4:5).
+    Area crop di frame sumber dihitung mengikuti aspect ratio target tersebut.
     """
     if not os.path.exists(input_video):
         print(f"❌ Input video tidak ditemukan: {input_video}")
@@ -238,9 +242,9 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4, 
     if width == 0 or height == 0 or fps <= 0:
         return False
 
-    # Ukuran target potret standar media sosial (9:16)
-    target_w = 1080
-    target_h = 1920
+    # Aspect ratio target (mis. 1080/1920 = 0.5625 untuk 9:16). Area crop di frame
+    # sumber dihitung agar rasionya sama persis dengan dimensi output yang diminta.
+    target_aspect = target_w / target_h
 
     # Koordinat awal diatur di tengah layar video original
     current_x = width / 2
@@ -333,9 +337,16 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4, 
                     current_x = current_x * (1 - smoothing) + target_x * smoothing
                     current_y = current_y * (1 - smoothing) + target_y * smoothing
 
-            # Tentukan batas bounding box crop vertikal (9:16)
-            crop_w = int(height * (9/16))
+            # Tentukan batas bounding box crop mengikuti aspect ratio target.
+            # Mulai dari crop setinggi frame, lalu lebar mengikuti rasio target.
+            # Kalau lebar hasil melebihi frame sumber (mis. target landscape 16:9
+            # pada sumber yang lebih sempit), balik: kunci lebar ke frame lalu
+            # turunkan tingginya. Ini menjaga crop selalu muat di dalam frame sumber.
+            crop_w = int(round(height * target_aspect))
             crop_h = height
+            if crop_w > width:
+                crop_w = width
+                crop_h = int(round(width / target_aspect))
 
             x1 = int(max(0, min(current_x - crop_w / 2, width - crop_w)))
             y1 = int(max(0, min(current_y - crop_h / 2, height - crop_h)))

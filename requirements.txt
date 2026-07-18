@@ -1,27 +1,28 @@
-# ClipSAI Pro - dependencies
+# ClipSAI Pro - Dependencies
 # Install: pip install -r requirements.txt
 
 # --- UI ---
-gradio>=5.14.0          # butuh 5.14+ untuk app.route() (multipage) & gr.BrowserState
+gradio>=5.14.0              # Butuh 5.14+ untuk app.route() (multipage) & gr.BrowserState
 
 # --- Core pipeline ---
 pyyaml
 pydantic>=2.0
+python-dotenv               # Auto-load .env file (API keys)
 
 # --- Video/audio processing ---
 opencv-python
 numpy
-ffmpeg-python; python_version >= "3.0"   # opsional, app ini panggil ffmpeg via subprocess langsung
 yt-dlp
+webvtt-py                   # Parsing subtitle VTT dari YouTube
 
 # --- STT (Speech-to-Text) ---
-faster-whisper           # dipakai kalau ai.stt_backend = "whisper" (lokal/GPU)
+faster-whisper              # Dipakai kalau stt_backend = "whisper" (lokal/GPU)
 
 # --- Face detection & tracking ---
-ultralytics               # YOLOv8-face
-torch                     # backend YOLO + faster-whisper GPU (install versi CUDA sesuai GPU Anda)
+ultralytics                 # YOLOv8-face
+torch                       # Backend YOLO + faster-whisper GPU
 
-# --- LLM analysis backends ---
-ollama                    # dipakai kalau ai.llm_backend = "ollama" (lokal)
-groq                      # dipakai kalau ai.stt_backend/llm_backend = "groq" (cloud)
-google-genai               # dipakai kalau ai.llm_backend = "gemini" (cloud)
+# --- LLM backends ---
+ollama                      # Dipakai kalau llm_backend = "ollama" (lokal)
+groq                        # Dipakai kalau stt_backend/llm_backend = "groq" (cloud)
+openai                      # Dipakai untuk OpenRouter (OpenAI-compatible API)

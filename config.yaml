@@ -1,37 +1,73 @@
 # ==========================================
-# ClipSAI - Production Configuration
+# ClipSAI Pro - Configuration
 # ==========================================
 
 ai:
-  whisper_model: "medium"
-  ollama_model: "llama3.2:3b"
-  stt_backend: "groq"
-  llm_backend: "groq"
-  groq_llm_model: "llama-3.3-70b-versatile"   # opsional, ini sudah default
+  # --- STT (Speech-to-Text) ---
+  # Urutan otomatis: YouTube subtitle → Groq Whisper → Whisper lokal
+  stt_backend: "groq"                # "groq" (cloud) atau "whisper" (lokal GPU)
+  try_youtube_subs_first: true       # Coba download subtitle YouTube dulu (gratis, cepat)
   groq_model: "whisper-large-v3"
+  groq_language: "id"                # Bahasa transkrip (kosongkan untuk auto-detect)
   groq_timeout_seconds: 60
   groq_retries: 3
+  whisper_model: "medium"            # Model lokal: tiny/base/small/medium/large-v3
+  vad_filter: true                   # Skip silence di Whisper (lebih cepat & bersih)
+  audio_extract_bitrate_kbps: 64     # Bitrate audio untuk Groq (32-64 kbps)
+
+  # --- LLM Analysis ---
+  # Urutan fallback: Groq → OpenRouter → Ollama
+  llm_backend: "groq"                # Backend utama: "groq", "openrouter", atau "ollama"
   temperature: 0.3
-  num_ctx: 8192                # Context window for LLM
 
-video_processing:
-  target_width: 1080            # Output width (9:16 vertical)
-  target_height: 1920           # Output height
-  smoothing_factor: 0.03        # Camera movement smoothness (0.01-0.1)
-  face_detection_interval: 5    # Detect face every N frames (lower = more accurate)
-  min_face_size: 50             # Minimum face size in pixels
-  confidence_threshold: 0.5     # YOLO confidence threshold
+  # Groq LLM
+  groq_llm_model: "llama-3.3-70b-versatile"
+  groq_max_chars_single_call: 5000   # Threshold single-call (konservatif untuk TPM 12k)
+  groq_tpm_limit: 12000              # Token per menit (free tier)
+  groq_tpm_safety_margin: 0.75       # Sisakan 25% headroom
+  groq_rate_limit_max_wait_seconds: 8 # Maks tunggu sebelum fallback ke backend lain
 
-ffmpeg:
-  video_codec: "h264_nvenc"     # Use "libx264" for CPU, "h264_nvenc" for GPU
-  video_preset: "p4"            # p1 (slowest/best) to p7 (fastest)
-  crf: 23                       # Quality: 18-28 (lower = better quality)
-  audio_codec: "aac"
-  audio_bitrate: "128k"
-  audio_loudness: "I=-16:TP=-1.5:LRA=11"  # LUFS standard for TikTok/Spotify
+  # OpenRouter (alternatif gratis)
+  # CATATAN: model ":free" di OpenRouter sering berganti/ditarik. Kalau dapat error
+  # 404 "unavailable for free", cek daftar terbaru di https://openrouter.ai/models?max_price=0
+  # lalu ganti slug di bawah. Contoh alternatif gratis: "deepseek/deepseek-chat-v3-0324:free",
+  # "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free".
+  openrouter_model: "meta-llama/llama-3.3-70b-instruct:free"
+  openrouter_timeout_seconds: 90
+  openrouter_retries: 3
+
+  # Ollama (lokal, unlimited)
+  ollama_model: "llama3.2:3b"
+  ollama_retries: 3
+  ollama_retry_base_seconds: 2
+
+  # Chunk analysis
+  max_parallel_chunks: 2             # Paralel analisis chunk (sesuaikan dengan TPM)
 
 app:
   server_host: "127.0.0.1"
   server_port: 7860
-  max_clips: 10
   output_dir: "output_clips"
+  max_video_minutes: 180             # Tolak video lebih panjang dari ini
+  max_concurrent_jobs: 1             # Hard cap job bersamaan (proteksi GPU)
+  cut_workers: 3                     # Paralel ffmpeg cutting
+  cache_transcripts: true            # Cache hasil transkripsi
+  cache_max_age_hours: 24            # Umur maks job/cache sebelum cleanup
+  auth_username: null                # Opsional: proteksi akses Gradio
+  auth_password: null
+
+video_processing:
+  target_width: 1080
+  target_height: 1920
+  default_aspect_ratio: "9:16"       # Default: 9:16 Vertikal
+  smoothing_factor: 0.03             # Camera movement smoothness (0.01-0.1)
+  face_detection_interval: 5         # Detect face tiap N frames
+  min_face_size: 50
+  confidence_threshold: 0.5
+
+ffmpeg:
+  video_codec: "h264_nvenc"          # "libx264" untuk CPU, "h264_nvenc" untuk GPU
+  video_preset: "p4"                 # p1 (slowest/best) - p7 (fastest)
+  crf: 23                            # Kualitas: 18-28 (lower = better)
+  audio_codec: "aac"
+  audio_bitrate: "128k"
