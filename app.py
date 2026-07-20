@@ -4,7 +4,7 @@ Content-Aware Processing untuk Dakwah, Podcast, dan Lainnya.
 
 Backend AI:
 - STT: YouTube subtitle (gratis) → Groq Whisper (cloud) → Whisper lokal (GPU)
-- LLM: Groq → OpenRouter (free models) → Ollama (lokal)
+- LLM: Groq (cloud) → Ollama (lokal)
 
 Fitur utama:
 - Multi-backend dengan automatic fallback chain
@@ -161,7 +161,7 @@ AUTH_PASSWORD = config['app']['auth_password']
 
 # --- API Keys (dari environment, JANGAN commit) ---
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")  # legacy, tak lagi di rantai
 
 # Validasi
 if STT_BACKEND == "groq" and not GROQ_API_KEY:
@@ -835,7 +835,10 @@ class SmartChunkProcessor:
         last_error: Optional[Exception] = None
         for attempt in range(1, OLLAMA_RETRIES + 1):
             try:
-                dynamic_predict = 256 + (400 * num_clips)
+                # Ollama lokal — tak ada kuota TPM, jadi output JANGAN dibatasi
+                # ketat. Cap terlalu kecil bikin JSON terpotong (EOF while parsing).
+                # Beri headroom lega; kalibrasi hemat token hanya relevan utk cloud.
+                dynamic_predict = 1024 + (700 * num_clips)
                 response = ollama.chat(
                     model=OLLAMA_MODEL,
                     messages=[{'role': 'user', 'content': prompt}],
@@ -893,16 +896,18 @@ class SmartChunkProcessor:
 # ==========================================
 # 10. FALLBACK CHAIN & PARALLEL ANALYSIS
 # ==========================================
-BACKEND_LABELS = {"groq": "Groq", "openrouter": "OpenRouter", "ollama": "Ollama (lokal)"}
+BACKEND_LABELS = {"groq": "Groq", "ollama": "Ollama (lokal)"}
 
 
 def _llm_fallback_order() -> List[str]:
-    """Buat urutan fallback: backend utama → alternatif cloud → ollama."""
+    """Buat urutan fallback: backend utama → ollama.
+
+    Rantai sengaja hanya Groq (cloud, cepat selama kuota TPM ada) → Ollama
+    (lokal, unlimited, jaring pengaman). OpenRouter/Gemini dikeluarkan.
+    """
     order = [LLM_BACKEND]
     if GROQ_API_KEY and "groq" not in order:
         order.append("groq")
-    if OPENROUTER_API_KEY and "openrouter" not in order:
-        order.append("openrouter")
     if "ollama" not in order:
         order.append("ollama")
     return order
@@ -920,7 +925,6 @@ def analyze_chunks_parallel(chunk_processor: SmartChunkProcessor, chunks: List[D
 
     fn_map = {
         "groq": chunk_processor.analyze_chunk_groq,
-        "openrouter": chunk_processor.analyze_chunk_openrouter,
         "ollama": chunk_processor.analyze_chunk_ollama,
     }
     chain = [(name, fn_map[name]) for name in backend_order if name in fn_map]
@@ -1214,7 +1218,6 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             primary = backend_order[0]
             fn_map = {
                 "groq": chunk_processor.analyze_chunk_groq,
-                "openrouter": chunk_processor.analyze_chunk_openrouter,
                 "ollama": chunk_processor.analyze_chunk_ollama,
             }
             if primary in fn_map:

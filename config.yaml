@@ -25,14 +25,14 @@ ai:
   groq_max_chars_single_call: 5000   # Threshold single-call (konservatif untuk TPM 12k)
   groq_tpm_limit: 12000              # Token per menit (free tier)
   groq_tpm_safety_margin: 0.75       # Sisakan 25% headroom
-  groq_rate_limit_max_wait_seconds: 8 # Maks tunggu sebelum fallback ke backend lain
+  groq_rate_limit_max_wait_seconds: 30 # Maks tunggu kuota TPM sebelum fallback ke Ollama.
+                                       # Dinaikkan dari 8: biar lebih banyak chunk ditangani
+                                       # Groq 70B (kualitas pilih klip FYP lebih baik) daripada
+                                       # jatuh ke Ollama 3B. Ongkosnya: jeda tunggu saat TPM penuh.
 
-  # OpenRouter (alternatif gratis)
-  # CATATAN: model ":free" di OpenRouter sering berganti/ditarik. Kalau dapat error
-  # 404 "unavailable for free", cek daftar terbaru di https://openrouter.ai/models?max_price=0
-  # lalu ganti slug di bawah. Contoh alternatif gratis: "deepseek/deepseek-chat-v3-0324:free",
-  # "meta-llama/llama-3.3-70b-instruct:free", "google/gemini-2.0-flash-exp:free".
-  openrouter_model: "meta-llama/llama-3.3-70b-instruct:free"
+  # OpenRouter — LEGACY, tidak lagi di rantai fallback (model :free sering ditarik).
+  # Dipertahankan agar config lama tetap valid; abaikan kecuali mau dipakai lagi.
+  openrouter_model: "deepseek/deepseek-chat-v3-0324:free"
   openrouter_timeout_seconds: 90
   openrouter_retries: 3
 
