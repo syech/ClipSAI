@@ -1,0 +1,4 @@
+# Backend API (Jalur B) — tambahan di atas requirements.txt utama.
+fastapi>=0.115.2
+uvicorn[standard]>=0.30.6
+python-multipart>=0.0.12

@@ -234,15 +234,21 @@ ASPECT_RATIOS = {
 DEFAULT_ASPECT_RATIO = "9:16 Vertikal (Reels/TikTok)"
 
 MIN_CLIPS_AUTO = 3
-MAX_CLIPS_AUTO = 10
+MAX_CLIPS_AUTO = 30
 
 
 def estimate_num_clips(video_duration_seconds: Optional[float], min_dur: int, max_dur: int) -> int:
-    """Perkirakan jumlah klip dari panjang video sumber."""
+    """Perkirakan jumlah klip dari panjang video sumber.
+
+    Target: ambil sebanyak mungkin momen bagus. Faktor kepadatan 1.2 (dulu 2.5)
+    → satu klip per ~1.2x durasi rata-rata klip, jadi hampir seluruh durasi
+    video jadi kandidat. Ini plafon kandidat; select_best_clips tetap menyaring
+    kualitas + anti-overlap, jadi video pendek/miskin momen otomatis lebih sedikit.
+    """
     if not video_duration_seconds or video_duration_seconds <= 0:
         return MIN_CLIPS_AUTO
     avg_clip_len = (min_dur + max_dur) / 2
-    raw_estimate = video_duration_seconds / (avg_clip_len * 2.5)
+    raw_estimate = video_duration_seconds / (avg_clip_len * 1.2)
     return int(max(MIN_CLIPS_AUTO, min(MAX_CLIPS_AUTO, round(raw_estimate))))
 
 
@@ -300,15 +306,22 @@ def get_video_duration(path: str) -> Optional[float]:
 # ==========================================
 def try_youtube_subtitles(url: str, job_dir: Path, lang: str = "id") -> Optional[str]:
     """Download subtitle dari YouTube langsung (manual/auto-generated).
-    Return format standar: '[start.00s - end.00s] text' per baris, atau None jika gagal."""
+
+    Prioritas bahasa: `lang` yang diminta dulu, baru 'en' sebagai fallback bila
+    bahasa itu tak tersedia. Memilih file VTT yang BENAR-BENAR cocok bahasanya
+    (yt-dlp menamai file `yt_subs.<lang>.vtt`), bukan file pertama hasil glob —
+    dulu ini bikin transkrip 'en' terpakai walau video berbahasa lain.
+    Return format standar: '[start.00s - end.00s] text' per baris, atau None."""
     if not url or not url.startswith("http"):
         return None
 
+    # Bahasa yang diminta lebih dulu, 'en' hanya sebagai cadangan (tanpa duplikat).
+    lang_pref = [lang] + (["en"] if lang != "en" else [])
     sub_path = str(job_dir / "yt_subs")
     ydl_opts = {
         'writesubtitles': True,
         'writeautomaticsub': True,
-        'subtitleslangs': [lang, 'en'],
+        'subtitleslangs': lang_pref,
         'subtitlesformat': 'vtt',
         'skip_download': True,
         'outtmpl': sub_path,
@@ -326,27 +339,52 @@ def try_youtube_subtitles(url: str, job_dir: Path, lang: str = "id") -> Optional
     # Cari file VTT yang terdownload
     vtt_files = list(job_dir.glob("yt_subs*.vtt"))
     if not vtt_files:
+        logger.info("YouTube subtitle: tidak ada file VTT terunduh.")
         return None
+
+    # Pilih VTT sesuai prioritas bahasa (yt-dlp: yt_subs.<lang>.vtt).
+    chosen: Optional[Path] = None
+    chosen_lang: Optional[str] = None
+    for want in lang_pref:
+        for f in vtt_files:
+            # nama contoh: yt_subs.id.vtt / yt_subs.en.vtt
+            if f.name.split('.')[-2:-1] == [want]:
+                chosen, chosen_lang = f, want
+                break
+        if chosen:
+            break
+    if chosen is None:  # tak ada yang cocok → pakai apa adanya, catat bahasanya
+        chosen = vtt_files[0]
+        parts = chosen.name.split('.')
+        chosen_lang = parts[-2] if len(parts) >= 3 else "?"
 
     # Parse VTT ke format transkrip standar
     try:
         import webvtt
         transcript_lines = []
-        for vtt_file in vtt_files[:1]:  # Ambil subtitle bahasa pertama yang ditemukan
-            captions = webvtt.read(str(vtt_file))
-            for caption in captions:
-                start_sec = _vtt_time_to_seconds(caption.start)
-                end_sec = _vtt_time_to_seconds(caption.end)
-                text = caption.text.replace('\n', ' ').strip()
-                if text and not text.startswith('['):  # Skip metadata lines
-                    transcript_lines.append(f"[{start_sec:.2f}s - {end_sec:.2f}s] {text}")
+        captions = webvtt.read(str(chosen))
+        for caption in captions:
+            start_sec = _vtt_time_to_seconds(caption.start)
+            end_sec = _vtt_time_to_seconds(caption.end)
+            text = caption.text.replace('\n', ' ').strip()
+            if text and not text.startswith('['):  # Skip metadata lines
+                transcript_lines.append(f"[{start_sec:.2f}s - {end_sec:.2f}s] {text}")
 
         # Cleanup file VTT
         for f in job_dir.glob("yt_subs*"):
             f.unlink(missing_ok=True)
 
         if transcript_lines:
-            logger.info(f"YouTube subtitle berhasil diambil ({len(transcript_lines)} baris)")
+            if chosen_lang != lang:
+                logger.warning(
+                    f"YouTube subtitle: bahasa '{lang}' tidak tersedia, "
+                    f"memakai '{chosen_lang}' ({len(transcript_lines)} baris)."
+                )
+            else:
+                logger.info(
+                    f"YouTube subtitle '{chosen_lang}' berhasil diambil "
+                    f"({len(transcript_lines)} baris)."
+                )
             return "\n".join(transcript_lines) + "\n"
 
     except ImportError:
@@ -390,10 +428,15 @@ def extract_audio_for_stt(source_file: str, out_path: str) -> bool:
         return False
 
 
-def transcribe_with_groq(audio_path: str, job_id: str) -> Optional[str]:
-    """Transkripsi via Groq Whisper API dengan retry + chunking untuk file besar."""
+def transcribe_with_groq(audio_path: str, job_id: str,
+                         language: Optional[str] = None) -> Optional[str]:
+    """Transkripsi via Groq Whisper API dengan retry + chunking untuk file besar.
+
+    language: kode ISO ('id'/'en'/'ar'). None → auto-detect Whisper.
+    """
     from groq import Groq
 
+    lang = language or GROQ_LANGUAGE or None
     GROQ_FILE_LIMIT = 24 * 1024 * 1024  # 24MB safe limit
     client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
 
@@ -404,7 +447,7 @@ def transcribe_with_groq(audio_path: str, job_id: str) -> Optional[str]:
                     response = client.audio.transcriptions.create(
                         file=(os.path.basename(path), f.read()),
                         model=GROQ_MODEL,
-                        language=GROQ_LANGUAGE or None,
+                        language=lang,
                         response_format="verbose_json",
                     )
                 segments = getattr(response, "segments", None)
@@ -480,12 +523,12 @@ def transcribe_with_groq(audio_path: str, job_id: str) -> Optional[str]:
 # 7. AI SCHEMA & PROMPTS
 # ==========================================
 class Clip(BaseModel):
-    title: str = Field(description="Judul pendek menarik, maks 10 kata")
+    title: str = Field(description="Judul pendek menarik, maks 10 kata. Tulis semua istilah lengkap, DILARANG singkatan (mis. tulis 'Shallallahu Alaihi Wasallam', bukan 'SAW')")
     reason: str = Field(description="Alasan klip ini viral-worthy")
     score: int = Field(description="Skor viral 1-100")
     start_time: float = Field(description="Waktu mulai (detik)")
     end_time: float = Field(description="Waktu akhir (detik)")
-    caption: str = Field(description="Caption medsos siap pakai (Bahasa Indonesia)")
+    caption: str = Field(description="Caption medsos siap pakai (Bahasa Indonesia). Tulis semua istilah lengkap, DILARANG singkatan (mis. 'Subhanahu wa Ta'ala' bukan 'SWT', 'yang' bukan 'yg')")
 
 
 class VideoAnalysis(BaseModel):
@@ -508,6 +551,17 @@ ATURAN CAPTION (Instagram Reels/TikTok best practice):
 - Tutup 1 CTA singkat (misal: "Save biar gak lupa!")
 - TEPAT 3-5 hashtag di baris terakhir (campur besar + niche)
 - Maks 1-2 emoji
+
+ATURAN PENULISAN (WAJIB, berlaku untuk title DAN caption):
+- Tulis SEMUA istilah secara LENGKAP. DILARANG memakai singkatan.
+- Honorifik Islam WAJIB ditulis penuh, JANGAN disingkat. Contoh:
+  tulis "Shallallahu Alaihi Wasallam" (BUKAN "SAW"),
+  "Subhanahu wa Ta'ala" (BUKAN "SWT"),
+  "Radhiyallahu Anhu/Anha" (BUKAN "RA"),
+  "Alaihissalam" (BUKAN "AS").
+- Larangan ini juga mencakup singkatan umum lain (mis. "yg", "dgn", "tdk",
+  "sdh", "utk"): tulis kata penuh ("yang", "dengan", "tidak", "sudah", "untuk").
+- Nama gelar/institusi juga ditulis lengkap kecuali sudah lazim sebagai kata.
 """
 
 PROMPT_TEMPLATES = {
@@ -686,7 +740,10 @@ class SmartChunkProcessor:
         prompt += "\n\nPENTING: Jawab HANYA dengan JSON valid sesuai format di atas."
 
         client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
-        max_tokens = min(8192, 1024 + 700 * num_clips)
+        # Kalibrasi: output nyata per klip (title+caption+reason+skor+waktu)
+        # ~300-350 token, bukan 700. Over-estimate lama bikin rate limiter Groq
+        # (TPM 12k) me-reserve kuota berlebih → lebih lambat & boros tanpa guna.
+        max_tokens = min(8192, 512 + 350 * num_clips)
 
         last_error: Optional[Exception] = None
         for attempt in range(1, GROQ_RETRIES + 1):
@@ -735,7 +792,10 @@ class SmartChunkProcessor:
             api_key=OPENROUTER_API_KEY,
             timeout=OPENROUTER_TIMEOUT,
         )
-        max_tokens = min(8192, 1024 + 700 * num_clips)
+        # Kalibrasi: output nyata per klip (title+caption+reason+skor+waktu)
+        # ~300-350 token, bukan 700. Over-estimate lama bikin rate limiter Groq
+        # (TPM 12k) me-reserve kuota berlebih → lebih lambat & boros tanpa guna.
+        max_tokens = min(8192, 512 + 350 * num_clips)
 
         last_error: Optional[Exception] = None
         for attempt in range(1, OPENROUTER_RETRIES + 1):
@@ -775,7 +835,7 @@ class SmartChunkProcessor:
         last_error: Optional[Exception] = None
         for attempt in range(1, OLLAMA_RETRIES + 1):
             try:
-                dynamic_predict = 512 + (650 * num_clips)
+                dynamic_predict = 256 + (400 * num_clips)
                 response = ollama.chat(
                     model=OLLAMA_MODEL,
                     messages=[{'role': 'user', 'content': prompt}],
@@ -1004,8 +1064,14 @@ threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
 # 13. MAIN PROCESSING PIPELINE
 # ==========================================
 def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: str,
-                           aspect_ratio: str, progress=gr.Progress()) -> Tuple[str, List[Dict]]:
-    """Main pipeline: download → transcribe → analyze → cut → track → output."""
+                           aspect_ratio: str, speaker_mode: str = "single",
+                           language: Optional[str] = None,
+                           progress=gr.Progress()) -> Tuple[str, List[Dict]]:
+    """Main pipeline: download → transcribe → analyze → cut → track → output.
+
+    speaker_mode: "single" (kamera ikut active speaker), "split" (paksa split-
+    screen multispeaker), atau "auto" (deteksi jumlah wajah per klip).
+    language: kode bahasa transkrip 'id'/'en'/'ar' (None → default config)."""
 
     if not url_or_file:
         return "❌ Masukkan YouTube URL atau upload video file.", []
@@ -1019,6 +1085,11 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         if is_auto else f"Durasi tiap klip WAJIB antara {min_dur}-{max_dur} detik."
     )
     target_w, target_h = ASPECT_RATIOS.get(aspect_ratio, ASPECT_RATIOS[DEFAULT_ASPECT_RATIO])
+
+    # Bahasa transkrip: validasi ke set yang didukung, fallback ke config.
+    stt_language = (language or "").lower().strip()
+    if stt_language not in ("id", "en", "ar"):
+        stt_language = GROQ_LANGUAGE or "id"
 
     # Acquire job semaphore
     if not _job_semaphore.acquire(timeout=1):
@@ -1081,7 +1152,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             # Coba YouTube subtitle dulu (gratis, cepat)
             if TRY_YOUTUBE_SUBS and is_url:
                 progress(0.12, desc="📝 Mencoba YouTube subtitle...")
-                segment_transcript = try_youtube_subtitles(url_or_file, job_dir, GROQ_LANGUAGE or "id")
+                segment_transcript = try_youtube_subtitles(url_or_file, job_dir, stt_language)
 
             # Fallback: Groq Whisper (cloud)
             if segment_transcript is None and STT_BACKEND == "groq":
@@ -1092,7 +1163,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
 
                 progress(0.20, desc="☁️ Transkripsi via Groq Whisper...")
                 try:
-                    segment_transcript = transcribe_with_groq(audio_path, job_id)
+                    segment_transcript = transcribe_with_groq(audio_path, job_id, stt_language)
                 finally:
                     if os.path.exists(audio_path):
                         os.remove(audio_path)
@@ -1147,7 +1218,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 "ollama": chunk_processor.analyze_chunk_ollama,
             }
             if primary in fn_map:
-                single_clips = min(math.ceil(num_clips * 1.3), 20)
+                single_clips = min(math.ceil(num_clips * 1.3), MAX_CLIPS_AUTO + 10)
                 try:
                     progress(0.35, desc=f"🧠 {BACKEND_LABELS.get(primary, primary)} menganalisis...")
                     all_clips_data = fn_map[primary](
@@ -1229,7 +1300,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         final_results: List[Dict] = []
 
         try:
-            from active_speaker import track_and_crop
+            from active_speaker import render_clip
         except ImportError as e:
             return f"❌ Modul active_speaker tidak tersedia: {e}", []
 
@@ -1246,8 +1317,9 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             try:
                 success = False
                 for t_attempt in range(1, 3):
-                    success = track_and_crop(
+                    success = render_clip(
                         raw_path, final_path,
+                        mode=speaker_mode,
                         face_interval=profile['face_interval'],
                         smoothing=profile['smoothing'],
                         target_w=target_w,
@@ -1264,6 +1336,10 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                         "score": score,
                         "reason": clip.get("reason", ""),
                         "caption": clip.get("caption", ""),
+                        # Metadata untuk editor per-klip (trim + recut/re-layout).
+                        "start_time": clip.get("start_time"),
+                        "end_time": clip.get("end_time"),
+                        "speaker_mode": speaker_mode,
                     })
             except Exception as e:
                 logger.warning(f"[{job_id}] Clip {i+1} tracking error: {e}")
@@ -1290,13 +1366,11 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         return f"❌ Error: {e}", []
 
     finally:
-        try:
-            if is_url:
-                src = job_dir / "source.mp4"
-                if src.exists():
-                    src.unlink()
-        except Exception:
-            pass
+        # Sumber job URL (source.mp4 di job_dir) sengaja DIPERTAHANKAN agar klip
+        # bisa di-recut/re-layout per klip lewat editor. Cleanup umur job
+        # (_cleanup_old_jobs / backend _cleanup_unsaved) yang akan menghapusnya
+        # bersama seluruh folder job. File upload sementara di luar job_dir tidak
+        # kita sentuh di sini (dikelola pemanggil).
         _job_semaphore.release()
         logger.info(f"=== JOB {job_id} END ===")
 
@@ -1312,6 +1386,9 @@ def _save_results_to_file(results: List[Dict]) -> None:
                 "score": r.get("score", 0),
                 "reason": r.get("reason", ""),
                 "caption": r.get("caption", ""),
+                "start_time": r.get("start_time"),
+                "end_time": r.get("end_time"),
+                "speaker_mode": r.get("speaker_mode"),
             })
         RESULTS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
     except Exception as e:
