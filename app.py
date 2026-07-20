@@ -320,14 +320,27 @@ def try_youtube_subtitles(url: str, job_dir: Path, lang: str = "id") -> Optional
         'outtmpl': sub_path,
         'quiet': True,
         'no_warnings': True,
+        # Cookies dari Edge: tampil sebagai user login → YouTube jauh lebih jarang
+        # membalas HTTP 429 utk unduhan subtitle. Kalau ekstraksi cookies gagal
+        # (browser terkunci/profil tak ketemu), yt-dlp tetap jalan tanpa cookies.
+        'cookiesfrombrowser': ('edge',),
     }
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
     except Exception as e:
-        logger.info(f"YouTube subtitle tidak tersedia: {e}")
-        return None
+        # Ekstraksi cookies Edge bisa gagal (browser mengunci DB cookies saat
+        # terbuka, profil tak ketemu). Jangan langsung menyerah — coba ulang
+        # tanpa cookies sebelum jatuh ke transkripsi Groq.
+        logger.info(f"YouTube subtitle (dengan cookies Edge) gagal: {e} → coba tanpa cookies")
+        ydl_opts.pop('cookiesfrombrowser', None)
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+        except Exception as e2:
+            logger.info(f"YouTube subtitle tidak tersedia: {e2}")
+            return None
 
     # Cari file VTT yang terdownload
     vtt_files = list(job_dir.glob("yt_subs*.vtt"))

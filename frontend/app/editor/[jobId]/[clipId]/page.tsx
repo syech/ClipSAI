@@ -50,11 +50,12 @@ export default function EditorPage() {
   const [clipDur, setClipDur] = useState(0);
   const [tStart, setTStart] = useState(0);
   const [tEnd, setTEnd] = useState(0);
-  const [trimming, setTrimming] = useState(false);
 
   // --- Layout (render ulang dari sumber) ---
   const [mode, setMode] = useState<SpeakerMode>("single");
-  const [recutting, setRecutting] = useState(false);
+
+  // Satu operasi "Terapkan perubahan" (trim dan/atau layout) berjalan.
+  const [applying, setApplying] = useState(false);
 
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
@@ -82,6 +83,10 @@ export default function EditorPage() {
   const trimDirty = clipDur > 0 && (tStart > 0.1 || tEnd < clipDur - 0.1) && tEnd > tStart;
   // Layout berubah dari klip saat ini?
   const layoutDirty = clip !== null && mode !== ((clip.speaker_mode as SpeakerMode) ?? "single");
+  // Ada perubahan yang bisa diterapkan (trim dan/atau layout)?
+  const applyDirty = trimDirty || layoutDirty;
+  // Butuh sumber? Hanya kalau layout berubah (recut). Trim murni tak butuh sumber.
+  const needsSource = layoutDirty;
 
   async function save() {
     if (!clip || !dirty) return;
@@ -108,41 +113,41 @@ export default function EditorPage() {
     setTEnd(v.duration);
   }
 
-  async function trim() {
-    if (!clip || !trimDirty || trimming) return;
-    setTrimming(true);
+  // Satu tombol pintar: pilih jalur sesuai apa yang berubah.
+  // - Layout berubah (dgn/tanpa trim) → /recut: render ulang dari sumber.
+  //   Trim ikut dikirim sbg start_time/end_time absolut → cukup SATU render.
+  // - Hanya trim → /trim: potong file klip yang sudah jadi (cepat, tak butuh sumber).
+  async function apply() {
+    if (!clip || !applyDirty || applying) return;
+    setApplying(true);
     setActionMsg(null);
     setError(null);
     try {
-      const updated = await trimClip(jobId, id, { start: tStart, end: tEnd });
+      let updated: Clip;
+      if (layoutDirty) {
+        // Trim relatif-klip → absolut relatif-sumber untuk recut.
+        const base = clip.start_time ?? 0;
+        const body: { start_time?: number; end_time?: number; speaker_mode: SpeakerMode } = {
+          speaker_mode: mode,
+        };
+        if (trimDirty) {
+          body.start_time = base + tStart;
+          body.end_time = base + tEnd;
+        }
+        updated = await recutClip(jobId, id, body);
+        setMode((updated.speaker_mode as SpeakerMode) ?? "single");
+      } else {
+        // Hanya trim → potong file klip langsung (cepat).
+        updated = await trimClip(jobId, id, { start: tStart, end: tEnd });
+      }
       setClip(updated);
-      setVer((v) => v + 1); // muat klip terpotong
-      // clipDur/tStart/tEnd akan direset oleh onClipMeta saat video baru termuat.
-      setActionMsg("Klip berhasil dipotong.");
+      setVer((v) => v + 1); // muat versi baru; onClipMeta akan reset rentang trim.
+      setActionMsg("Perubahan diterapkan.");
       setTimeout(() => setActionMsg(null), 2500);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal memotong klip");
+      setError(e instanceof Error ? e.message : "Gagal menerapkan perubahan");
     } finally {
-      setTrimming(false);
-    }
-  }
-
-  async function recut() {
-    if (!clip || !layoutDirty || recutting) return;
-    setRecutting(true);
-    setActionMsg(null);
-    setError(null);
-    try {
-      const updated = await recutClip(jobId, id, { speaker_mode: mode });
-      setClip(updated);
-      setMode((updated.speaker_mode as SpeakerMode) ?? "single");
-      setVer((v) => v + 1);
-      setActionMsg("Layout berhasil diterapkan.");
-      setTimeout(() => setActionMsg(null), 2500);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal menerapkan layout");
-    } finally {
-      setRecutting(false);
+      setApplying(false);
     }
   }
 
@@ -169,7 +174,7 @@ export default function EditorPage() {
   }
 
   const videoSrc = `${clipUrl(clip.video_url)}?v=${ver}`;
-  const busy = trimming || recutting;
+  const busy = applying;
 
   return (
     <main className="mx-auto max-w-6xl px-6 py-10">
@@ -197,9 +202,35 @@ export default function EditorPage() {
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70 backdrop-blur-sm">
                 <Loader2 className="h-7 w-7 animate-spin text-brand-to" />
                 <p className="text-sm text-white/70">
-                  {trimming ? "Memotong klip..." : "Merender ulang klip..."}
+                  {layoutDirty ? "Merender ulang klip..." : "Memotong klip..."}
                 </p>
               </div>
+            )}
+          </div>
+
+          {/* Trim tepat di bawah video → posisi potong sejajar dgn preview. */}
+          <div className="mx-auto mt-4 w-full max-w-sm">
+            <div className="mb-2 flex items-center gap-2">
+              <Scissors className="h-4 w-4 text-brand-to" />
+              <h2 className="text-sm font-semibold text-white">Potong klip</h2>
+            </div>
+            {clipDur > 0 ? (
+              <TrimSlider
+                duration={clipDur}
+                start={tStart}
+                end={tEnd}
+                onChange={(s, e) => {
+                  setTStart(s);
+                  setTEnd(e);
+                }}
+                onCommit={(_which, value) => {
+                  // Seek preview klip ke handle yang barusan dilepas.
+                  const v = clipVideoRef.current;
+                  if (v && isFinite(value)) v.currentTime = value;
+                }}
+              />
+            ) : (
+              <p className="text-xs text-white/40">Memuat durasi klip...</p>
             )}
           </div>
         </div>
@@ -267,53 +298,7 @@ export default function EditorPage() {
             </div>
           )}
 
-          {/* Panel Trim: potong klip hasil langsung (cepat) */}
-          <div className="rounded-2xl border border-line bg-ink-800/60 p-5">
-            <div className="mb-4 flex items-center gap-2">
-              <Scissors className="h-4 w-4 text-brand-to" />
-              <h2 className="text-sm font-semibold text-white">Potong klip</h2>
-            </div>
-
-            {clipDur > 0 ? (
-              <TrimSlider
-                duration={clipDur}
-                start={tStart}
-                end={tEnd}
-                onChange={(s, e) => {
-                  setTStart(s);
-                  setTEnd(e);
-                }}
-                onCommit={(_which, value) => {
-                  // Seek preview klip ke handle yang barusan dilepas.
-                  const v = clipVideoRef.current;
-                  if (v && isFinite(value)) v.currentTime = value;
-                }}
-              />
-            ) : (
-              <p className="text-xs text-white/40">Memuat durasi klip...</p>
-            )}
-
-            <button
-              onClick={trim}
-              disabled={!trimDirty || busy}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-brand-to/40 bg-brand-to/10 py-3 text-sm font-semibold text-brand-to transition hover:bg-brand-to/20 disabled:opacity-40"
-            >
-              {trimming ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Memotong...
-                </>
-              ) : (
-                <>
-                  <Scissors className="h-4 w-4" /> Potong klip
-                </>
-              )}
-            </button>
-            <p className="mt-2 text-[11px] leading-relaxed text-white/30">
-              Memotong file klip yang sudah jadi — cepat, layout tidak berubah.
-            </p>
-          </div>
-
-          {/* Panel Layout: render ulang dari sumber (berat) */}
+          {/* Panel Layout + satu tombol pintar (trim di kolom kiri) */}
           <div className="rounded-2xl border border-line bg-ink-800/60 p-5">
             <div className="mb-4 flex items-center gap-2">
               <Users className="h-4 w-4 text-brand-to" />
@@ -340,25 +325,32 @@ export default function EditorPage() {
               ))}
             </div>
 
+            {/* Satu tombol: trim saja (cepat) ATAU render ulang layout+trim. */}
             <button
-              onClick={recut}
-              disabled={!layoutDirty || busy || !source?.available}
+              onClick={apply}
+              disabled={!applyDirty || busy || (needsSource && !source?.available)}
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-brand-to/40 bg-brand-to/10 py-3 text-sm font-semibold text-brand-to transition hover:bg-brand-to/20 disabled:opacity-40"
             >
-              {recutting ? (
+              {applying ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Merender ulang...
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {layoutDirty ? "Merender ulang..." : "Memotong..."}
                 </>
               ) : (
                 <>
-                  <Users className="h-4 w-4" /> Terapkan layout
+                  {layoutDirty ? <Users className="h-4 w-4" /> : <Scissors className="h-4 w-4" />}
+                  Terapkan perubahan
                 </>
               )}
             </button>
             <p className="mt-2 text-[11px] leading-relaxed text-white/30">
-              {source?.available
-                ? "Merender ulang dari video sumber. Butuh beberapa saat."
-                : "Video sumber sudah dibersihkan — layout tidak bisa diubah lagi."}
+              {!applyDirty
+                ? "Atur trim di bawah video atau ganti layout, lalu terapkan."
+                : layoutDirty
+                  ? source?.available
+                    ? "Mengganti layout merender ulang dari video sumber (butuh beberapa saat); trim ikut diterapkan."
+                    : "Video sumber sudah dibersihkan — layout tidak bisa diubah lagi."
+                  : "Hanya memotong klip yang sudah jadi — cepat, layout tidak berubah."}
             </p>
           </div>
         </div>
