@@ -25,4 +25,3 @@ torch                       # Backend YOLO + faster-whisper GPU
 # --- LLM backends ---
 ollama                      # Dipakai kalau llm_backend = "ollama" (lokal)
 groq                        # Dipakai kalau stt_backend/llm_backend = "groq" (cloud)
-openai                      # Dipakai untuk OpenRouter (OpenAI-compatible API)

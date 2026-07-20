@@ -98,10 +98,7 @@ def load_config(path: Path) -> dict:
     ai.setdefault("groq_tpm_limit", 12000)
     ai.setdefault("groq_tpm_safety_margin", 0.75)
     ai.setdefault("groq_rate_limit_max_wait_seconds", 8)
-    ai.setdefault("openrouter_model", "qwen/qwen3-235b-a22b:free")
-    ai.setdefault("openrouter_timeout_seconds", 90)
-    ai.setdefault("openrouter_retries", 3)
-    ai.setdefault("ollama_model", "llama3.2:3b")
+    ai.setdefault("ollama_model", "qwen2.5:14b")
     ai.setdefault("ollama_retries", 3)
     ai.setdefault("ollama_retry_base_seconds", 2)
     ai.setdefault("max_parallel_chunks", 2)
@@ -141,9 +138,6 @@ GROQ_MAX_CHARS = config['ai']['groq_max_chars_single_call']
 GROQ_TPM_LIMIT = config['ai']['groq_tpm_limit']
 GROQ_TPM_SAFETY = config['ai']['groq_tpm_safety_margin']
 GROQ_MAX_WAIT = config['ai']['groq_rate_limit_max_wait_seconds']
-OPENROUTER_MODEL = config['ai']['openrouter_model']
-OPENROUTER_TIMEOUT = config['ai']['openrouter_timeout_seconds']
-OPENROUTER_RETRIES = config['ai']['openrouter_retries']
 OLLAMA_MODEL = config['ai']['ollama_model']
 OLLAMA_RETRIES = config['ai']['ollama_retries']
 OLLAMA_RETRY_BASE = config['ai']['ollama_retry_base_seconds']
@@ -161,7 +155,6 @@ AUTH_PASSWORD = config['app']['auth_password']
 
 # --- API Keys (dari environment, JANGAN commit) ---
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")  # legacy, tak lagi di rantai
 
 # Validasi
 if STT_BACKEND == "groq" and not GROQ_API_KEY:
@@ -774,57 +767,6 @@ class SmartChunkProcessor:
                     time.sleep(wait)
 
         raise RuntimeError(f"Groq gagal: {last_error}")
-
-    # --- BACKEND: OPENROUTER ---
-    def analyze_chunk_openrouter(self, chunk: Dict, chunk_num: int, total_chunks: int,
-                                  num_clips: int, prompt_style: str, duration_instruction: str) -> List[Dict]:
-        """Analisis via OpenRouter (OpenAI-compatible, free models)."""
-        from openai import OpenAI
-
-        if not OPENROUTER_API_KEY:
-            raise RuntimeError("OPENROUTER_API_KEY tidak tersedia")
-
-        prompt = self._build_prompt(chunk, chunk_num, total_chunks, num_clips, prompt_style, duration_instruction)
-        prompt += "\n\nPENTING: Jawab HANYA dengan JSON valid sesuai format di atas."
-
-        client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=OPENROUTER_API_KEY,
-            timeout=OPENROUTER_TIMEOUT,
-        )
-        # Kalibrasi: output nyata per klip (title+caption+reason+skor+waktu)
-        # ~300-350 token, bukan 700. Over-estimate lama bikin rate limiter Groq
-        # (TPM 12k) me-reserve kuota berlebih → lebih lambat & boros tanpa guna.
-        max_tokens = min(8192, 512 + 350 * num_clips)
-
-        last_error: Optional[Exception] = None
-        for attempt in range(1, OPENROUTER_RETRIES + 1):
-            try:
-                response = client.chat.completions.create(
-                    model=OPENROUTER_MODEL,
-                    messages=[{"role": "user", "content": prompt}],
-                    temperature=TEMPERATURE,
-                    max_tokens=max_tokens,
-                    response_format={"type": "json_object"},
-                )
-                content = response.choices[0].message.content
-                if not content:
-                    raise ValueError("Response kosong")
-
-                return self._parse_and_offset(content, chunk)
-
-            except Exception as e:
-                last_error = e
-                logger.warning(f"[OpenRouter] Chunk {chunk_num} attempt {attempt}: {e}")
-                # 404 (model tidak tersedia / salah slug) & 401/403 (auth) tidak akan
-                # sembuh dengan retry -> langsung stop, biar cepat fallback ke Ollama.
-                msg = str(e).lower()
-                if any(code in msg for code in ("404", "401", "403", "not found", "unavailable")):
-                    break
-                if attempt < OPENROUTER_RETRIES:
-                    time.sleep(2 ** attempt)
-
-        raise RuntimeError(f"OpenRouter gagal: {last_error}")
 
     # --- BACKEND: OLLAMA ---
     def analyze_chunk_ollama(self, chunk: Dict, chunk_num: int, total_chunks: int,

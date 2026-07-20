@@ -16,8 +16,8 @@ ai:
   audio_extract_bitrate_kbps: 64     # Bitrate audio untuk Groq (32-64 kbps)
 
   # --- LLM Analysis ---
-  # Urutan fallback: Groq → OpenRouter → Ollama
-  llm_backend: "groq"                # Backend utama: "groq", "openrouter", atau "ollama"
+  # Urutan fallback: Groq (cloud, cepat) → Ollama (lokal, unlimited)
+  llm_backend: "groq"                # Backend utama: "groq" atau "ollama"
   temperature: 0.3
 
   # Groq LLM
@@ -28,16 +28,15 @@ ai:
   groq_rate_limit_max_wait_seconds: 30 # Maks tunggu kuota TPM sebelum fallback ke Ollama.
                                        # Dinaikkan dari 8: biar lebih banyak chunk ditangani
                                        # Groq 70B (kualitas pilih klip FYP lebih baik) daripada
-                                       # jatuh ke Ollama 3B. Ongkosnya: jeda tunggu saat TPM penuh.
+                                       # jatuh ke Ollama lokal. Ongkosnya: jeda tunggu saat TPM penuh.
 
-  # OpenRouter — LEGACY, tidak lagi di rantai fallback (model :free sering ditarik).
-  # Dipertahankan agar config lama tetap valid; abaikan kecuali mau dipakai lagi.
-  openrouter_model: "deepseek/deepseek-chat-v3-0324:free"
-  openrouter_timeout_seconds: 90
-  openrouter_retries: 3
-
-  # Ollama (lokal, unlimited)
-  ollama_model: "llama3.2:3b"
+  # Ollama (lokal, unlimited) — fallback saat kuota Groq penuh.
+  # qwen2.5:14b: model UMUM 14B (bukan coder), penilaian momen viral & caption
+  # jauh lebih baik dari llama3.2:3b. ~9GB > 8GB VRAM RTX 3070, jadi sebagian
+  # layer offload ke RAM/CPU → sedikit lebih lambat, tapi hanya menangani chunk
+  # overflow Groq (mayoritas chunk tetap di Groq berkat max_wait=30). Kualitas menang.
+  # JANGAN pakai varian "-coder" (lemah utk tugas non-koding). Sudah ter-pull.
+  ollama_model: "qwen2.5:14b"
   ollama_retries: 3
   ollama_retry_base_seconds: 2
 
