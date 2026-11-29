@@ -29,7 +29,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 # Mengimpor app.py TIDAK men-launch Gradio (dilindungi if __name__ == "__main__").
+# Alias "app" juga didaftarkan di sys.modules supaya `from active_speaker import
+# render_clip` di dalam process_clip_pipeline tidak memicu impor ulang app.py
+# (yang akan memuat model Whisper kedua kali).
 import app as clipsai  # noqa: E402
+sys.modules.setdefault("app", clipsai)
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
@@ -264,11 +268,20 @@ def _run_job(job: Job, source: str, duration_mode: str,
     """Dijalankan di thread terpisah: memanggil pipeline asli."""
     job.status = "running"
     bridge = _ProgressBridge(job)
+    # Job upload: pindahkan file ke job_dir/source.mp4 SEBELUM pipeline berjalan,
+    # supaya (a) recut menemukannya dan (b) kalau job gagal, file ikut terhapus
+    # bersama folder job — dulu file tertinggal di UPLOAD_DIR selamanya.
+    # Path lama dibiarkan sampai pipeline selesai karena pipeline membaca path itu.
     try:
         message, results = clipsai.process_clip_pipeline(
             source, duration_mode, content_type, aspect_ratio,
             speaker_mode=speaker_mode, language=job.language, progress=bridge,
         )
+        # Pipeline melaporkan kegagalan lewat string "❌"/"⚠️" + list kosong,
+        # bukan exception. Tanpa pemeriksaan ini job tampak "done" 100% padahal
+        # tak ada klip — frontend lalu menampilkan halaman hasil kosong.
+        if not results:
+            raise RuntimeError(message or "Pipeline tidak menghasilkan klip.")
         # ubah path file lokal → URL yang bisa di-serve frontend
         serialized = []
         for idx, clip in enumerate(results or []):
@@ -308,6 +321,22 @@ def _run_job(job: Job, source: str, duration_mode: str,
     except Exception as e:  # noqa: BLE001
         job.error = str(e)
         job.status = "error"
+        # Bersihkan sisa job yang gagal: file upload di UPLOAD_DIR dan folder job
+        # (unduhan parsial / source.mp4 setengah jadi). Tanpa ini keduanya
+        # menumpuk dan tak pernah tersentuh cleanup (cleanup hanya memindai
+        # folder dengan meta.json). Job yang berhasil dibiarkan utuh.
+        try:
+            src_path = Path(source)
+            if src_path.is_file() and src_path.parent == UPLOAD_DIR:
+                src_path.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            d = _job_dir(job)
+            if d and d.is_dir() and not (d / "meta.json").exists():
+                shutil.rmtree(d, ignore_errors=True)
+        except Exception:  # noqa: BLE001
+            pass
         job.emit({"type": "error", "error": str(e)})
     finally:
         job.finish()  # tandai selesai → tutup semua stream SSE

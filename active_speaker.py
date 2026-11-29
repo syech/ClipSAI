@@ -372,31 +372,9 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
     # Pipeline Output FFmpeg dipercepat dengan Hardware Accelerated NVIDIA NVENC Encoder
     # Input 0 = frame video hasil crop (dari pipe), Input 1 = video asli (sumber audio).
     # Tanpa input 1 + mapping ini, output TIDAK AKAN PUNYA AUDIO SAMA SEKALI.
-    command = [
-        "ffmpeg", "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-pix_fmt", "bgr24",
-        "-s", f"{target_w}x{target_h}",
-        "-r", str(fps),
-        "-i", "-",
-        "-i", input_video,
-        "-map", "0:v:0",
-        "-map", "1:a:0?",       # "?" = opsional, tidak error kalau sumber tidak ada audio
-        "-c:v", "h264_nvenc",  # MENGGUNAKAN ENCODER HARDWARE NVIDIA GPU
-        "-preset", "p4",        # Keseimbangan kecepatan dan ketajaman gambar
-        "-cq", "22",            # Kualitas visual tinggi konstan
-        "-rc", "constqp",
-        "-pix_fmt", "yuv420p",
-        # PENTING: audio di sini TIDAK di-re-encode (bukan "-c:a aac" lagi). Audio sudah
-        # di-encode sekali di stage cutting sebelumnya (_cut_clip di app.py) - encode AAC
-        # dua kali berturut-turut (encode->decode->encode) menurunkan kualitas audio dan
-        # sering terdengar pecah/artifact, apalagi sumbernya (YouTube) sudah lossy dari awal.
-        # Di sini kita cuma crop VIDEO-nya, audio harus lewat apa adanya.
-        "-c:a", "copy",
-        "-shortest",
-        output_video
-    ]
+    # Encoder & audio dipakai bersama dengan track_and_split lewat _build_nvenc_command
+    # (auto-deteksi NVENC → fallback libx264 di mesin tanpa GPU NVIDIA).
+    command = _build_nvenc_command(input_video, output_video, target_w, target_h, fps)
 
     ffmpeg_process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
@@ -511,6 +489,36 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
     return True
 
 
+def _video_encoder() -> str:
+    """Deteksi encoder hardware sekali (h264_nvenc bila ada, selain itu libx264).
+
+    Dulu NVENC di-hardcode → di mesin tanpa NVIDIA (atau NVENC tak tersedia)
+    seluruh render wajah gagal. Hasil deteksi di-cache di modul.
+    """
+    global _CACHED_ENCODER
+    if _CACHED_ENCODER is not None:
+        return _CACHED_ENCODER
+    try:
+        out = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        _CACHED_ENCODER = "h264_nvenc" if "h264_nvenc" in out else "libx264"
+    except Exception:
+        _CACHED_ENCODER = "libx264"
+    return _CACHED_ENCODER
+
+
+_CACHED_ENCODER: str | None = None
+
+
+def _encoder_args() -> list:
+    """Argumen ffmpeg untuk encoder video yang tersedia."""
+    if _video_encoder() == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-rc", "constqp"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+
+
 def _build_nvenc_command(input_video: str, output_video: str, target_w: int,
                          target_h: int, fps: float) -> list:
     """Perintah ffmpeg untuk menerima rawvideo dari pipe + audio dari sumber.
@@ -527,10 +535,7 @@ def _build_nvenc_command(input_video: str, output_video: str, target_w: int,
         "-i", input_video,
         "-map", "0:v:0",
         "-map", "1:a:0?",
-        "-c:v", "h264_nvenc",
-        "-preset", "p4",
-        "-cq", "22",
-        "-rc", "constqp",
+        *_encoder_args(),
         "-pix_fmt", "yuv420p",
         "-c:a", "copy",
         "-shortest",

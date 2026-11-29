@@ -21,6 +21,7 @@ import json
 import subprocess
 import yaml
 import logging
+import logging.handlers
 import hashlib
 import shutil
 import threading
@@ -56,7 +57,10 @@ logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - [%(threadName)s] - %(message)s',
     handlers=[
-        logging.FileHandler(LOG_PATH, encoding='utf-8'),
+        # Rotasi: cegah clipsai.log tumbuh tanpa batas (dulu bisa ratusan MB).
+        logging.handlers.RotatingFileHandler(
+            LOG_PATH, maxBytes=10 * 1024 * 1024, backupCount=3, encoding='utf-8'
+        ),
         logging.StreamHandler()
     ]
 )
@@ -89,6 +93,8 @@ def load_config(path: Path) -> dict:
     ai.setdefault("groq_timeout_seconds", 60)
     ai.setdefault("groq_retries", 3)
     ai.setdefault("whisper_model", "medium")
+    ai.setdefault("whisper_device", "cuda")
+    ai.setdefault("whisper_compute_type", "float16")
     ai.setdefault("vad_filter", True)
     ai.setdefault("audio_extract_bitrate_kbps", 64)
     ai.setdefault("llm_backend", "groq")
@@ -128,6 +134,8 @@ GROQ_LANGUAGE = config['ai']['groq_language']
 GROQ_TIMEOUT = config['ai']['groq_timeout_seconds']
 GROQ_RETRIES = config['ai']['groq_retries']
 WHISPER_MODEL_SIZE = config['ai']['whisper_model']
+WHISPER_DEVICE = config['ai']['whisper_device']
+WHISPER_COMPUTE_TYPE = config['ai']['whisper_compute_type']
 VAD_FILTER = config['ai']['vad_filter']
 AUDIO_BITRATE_KBPS = config['ai']['audio_extract_bitrate_kbps']
 
@@ -255,10 +263,12 @@ whisper_model = None
 if STT_BACKEND == "whisper":
     logger.info(f"STT backend = 'whisper' (lokal). Loading model ({WHISPER_MODEL_SIZE})...")
     try:
-        whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cuda", compute_type="float16")
-        logger.info("Whisper model loaded to GPU")
+        whisper_model = WhisperModel(
+            WHISPER_MODEL_SIZE, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
+        )
+        logger.info(f"Whisper model loaded ({WHISPER_DEVICE}/{WHISPER_COMPUTE_TYPE})")
     except Exception as e:
-        logger.warning(f"GPU gagal: {e}. Fallback ke CPU.")
+        logger.warning(f"Whisper pada {WHISPER_DEVICE} gagal: {e}. Fallback ke CPU/int8.")
         whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
 else:
     logger.info(f"STT backend = 'groq' (cloud). Whisper lokal tidak dimuat.")
@@ -750,6 +760,14 @@ class SmartChunkProcessor:
         # ~300-350 token, bukan 700. Over-estimate lama bikin rate limiter Groq
         # (TPM 12k) me-reserve kuota berlebih → lebih lambat & boros tanpa guna.
         max_tokens = min(8192, 512 + 350 * num_clips)
+        # gpt-oss adalah model reasoning: ia menghabiskan token untuk "berpikir"
+        # sebelum menulis JSON. Tanpa effort rendah + budget ekstra, JSON sering
+        # terpotong ("max completion tokens reached before generating a valid
+        # document"). Model non-reasoning (mis. llama) tidak menerima param ini.
+        is_reasoning = "gpt-oss" in GROQ_LLM_MODEL.lower()
+        if is_reasoning:
+            max_tokens = min(8192, max_tokens + 1500)
+        extra = {"reasoning_effort": "low"} if is_reasoning else {}
 
         last_error: Optional[Exception] = None
         for attempt in range(1, GROQ_RETRIES + 1):
@@ -763,6 +781,7 @@ class SmartChunkProcessor:
                     temperature=TEMPERATURE,
                     max_tokens=max_tokens,
                     response_format={"type": "json_object"},
+                    **extra,
                 )
                 content = response.choices[0].message.content
                 if not content:
@@ -1003,6 +1022,17 @@ def _cleanup_old_jobs() -> None:
         if not job_dir.is_dir():
             continue
         try:
+            # Project yang ditandai "Simpan Project" (saved=true di meta.json)
+            # TIDAK boleh dihapus, meski umurnya melewati ambang. Tanpa ini,
+            # fitur simpan project tak ada artinya karena folder tetap disapu.
+            meta_file = job_dir / "meta.json"
+            if meta_file.is_file():
+                try:
+                    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    if meta.get("saved"):
+                        continue
+                except Exception:
+                    pass  # meta rusak → perlakukan sebagai belum disave
             if job_dir.stat().st_mtime < cutoff:
                 shutil.rmtree(job_dir, ignore_errors=True)
                 logger.info(f"Cleanup: {job_dir.name}")
@@ -1070,9 +1100,9 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         is_url = isinstance(url_or_file, str) and url_or_file.startswith("http")
 
         if is_url:
-            cache_key_str = f"{_cache_key(url_or_file)}_{STT_BACKEND}"
+            cache_key_str = f"{_cache_key(url_or_file)}_{STT_BACKEND}_{stt_language}"
             source_file = str(job_dir / "source.mp4")
-            ydl_opts = {
+            base_opts = {
                 'format': 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b',
                 'merge_output_format': 'mp4',
                 'outtmpl': source_file,
@@ -1081,14 +1111,46 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 'no_playlist': True,
                 'concurrent_fragment_downloads': 4,
             }
-            try:
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    ydl.download([url_or_file])
-            except Exception as e:
-                return f"❌ Gagal download video: {e}", []
+            # YouTube makin agresif memblokir unduhan "polos" (HTTP 403 / bot-check).
+            # Coba berurutan, berhenti di percobaan pertama yang berhasil:
+            #   1) cookies Edge  → tampil sebagai user login (paling andal)
+            #   2) client alternatif (android/ios) → kadang lolos tanpa cookies
+            #   3) polos          → perilaku lama sebagai upaya terakhir
+            attempts = [
+                {"cookiesfrombrowser": ("edge",)},
+                {"extractor_args": {"youtube": {"player_client": ["android", "ios"]}}},
+                {},
+            ]
+            last_err: Optional[Exception] = None
+            downloaded = False
+            for n, extra in enumerate(attempts, 1):
+                opts = {**base_opts, **extra}
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        ydl.download([url_or_file])
+                    downloaded = True
+                    logger.info(f"[{job_id}] Download OK (percobaan {n})")
+                    break
+                except Exception as e:
+                    last_err = e
+                    logger.warning(f"[{job_id}] Download percobaan {n} gagal: {e}")
+                    # File parsial dari percobaan gagal jangan bikin percobaan
+                    # berikutnya salah kira sudah terunduh.
+                    if os.path.exists(source_file):
+                        try:
+                            os.remove(source_file)
+                        except OSError:
+                            pass
+            if not downloaded:
+                logger.error(f"[{job_id}] Semua percobaan download gagal: {last_err}")
+                return (
+                    f"❌ Gagal download video: {last_err}. "
+                    "Coba video lain atau upload file langsung.",
+                    [],
+                )
         else:
             src_path = url_or_file.name if hasattr(url_or_file, 'name') else str(url_or_file)
-            cache_key_str = f"{_cache_key(src_path)}_{STT_BACKEND}"
+            cache_key_str = f"{_cache_key(src_path)}_{STT_BACKEND}_{stt_language}"
             source_file = src_path
 
         if not source_file or not os.path.exists(source_file):
@@ -1100,7 +1162,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             return f"❌ Video terlalu panjang ({duration/60:.1f} menit, maks {MAX_VIDEO_MINUTES}).", []
 
         num_clips = estimate_num_clips(duration, min_dur, max_dur)
-        logger.info(f"[{job_id}] Video {duration:.0f}s → target {num_clips} klip")
+        logger.info(f"[{job_id}] Video {duration or 0:.0f}s → target {num_clips} klip")
 
         # --- STAGE 2: TRANSCRIPTION (YouTube sub → Groq → Whisper lokal) ---
         progress(0.10, desc="🎙️ Transkripsi audio...")
@@ -1108,12 +1170,32 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         segment_transcript = load_cached_transcript(cache_key_str) if cache_key_str else None
 
         if segment_transcript is None:
-            # Coba YouTube subtitle dulu (gratis, cepat)
-            if TRY_YOUTUBE_SUBS and is_url:
+            # 1) Whisper LOKAL — jalur utama saat ini (stt_backend: "whisper").
+            #    Bahasa yang dipilih user diteruskan supaya Whisper tidak salah
+            #    mendeteksi (penting untuk 'ar' & campuran ID/EN).
+            if STT_BACKEND == "whisper" and whisper_model is not None:
+                progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
+                try:
+                    with _whisper_lock:
+                        segments, _info = whisper_model.transcribe(
+                            source_file, beam_size=5,
+                            language=stt_language,
+                            word_timestamps=True, vad_filter=VAD_FILTER,
+                        )
+                        segment_transcript = ""
+                        for seg in segments:
+                            segment_transcript += (
+                                f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}\n"
+                            )
+                except Exception as e:
+                    return f"❌ Transkripsi lokal gagal: {e}", []
+
+            # 2) YouTube subtitle (opsional, hanya bila try_youtube_subs_first).
+            if segment_transcript is None and TRY_YOUTUBE_SUBS and is_url:
                 progress(0.12, desc="📝 Mencoba YouTube subtitle...")
                 segment_transcript = try_youtube_subtitles(url_or_file, job_dir, stt_language)
 
-            # Fallback: Groq Whisper (cloud)
+            # 3) Groq Whisper (cloud) — fallback bila backend groq / lokal gagal.
             if segment_transcript is None and STT_BACKEND == "groq":
                 progress(0.15, desc="🎧 Mengekstrak audio...")
                 audio_path = str(job_dir / "audio_extract.mp3")
@@ -1130,15 +1212,16 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 if segment_transcript is None:
                     return "❌ Transkripsi Groq gagal. Cek log untuk detail.", []
 
-            # Fallback: Whisper lokal (GPU)
-            if segment_transcript is None:
+            # 4) Whisper lokal sebagai jaring pengaman terakhir (backend groq).
+            if segment_transcript is None and STT_BACKEND != "whisper":
                 progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
                 try:
                     with _whisper_lock:
                         if whisper_model is None:
                             return "❌ Whisper model tidak tersedia (stt_backend bukan 'whisper').", []
-                        segments, _ = whisper_model.transcribe(
+                        segments, _info = whisper_model.transcribe(
                             source_file, beam_size=5,
+                            language=stt_language,
                             word_timestamps=True, vad_filter=VAD_FILTER,
                         )
                         segment_transcript = ""

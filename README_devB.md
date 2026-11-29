@@ -59,12 +59,13 @@ http://localhost:8000/options  → harus balik JSON preset (content types, duras
 - [x] Fix bug video ketuker — serve klip via /jobs/{id}/clips/{idx}/video (per-job),
       bukan rglob nama file global yang tak unik antar-job
 - [x] Halaman Process dipusatkan (vertikal + horizontal)
-- [ ] Tahap 4b — Trim start/end + render ulang. BLOKIR: butuh perubahan aditif di app.py
-      (1) ekspos start_time/end_time di final_results (app.py ~1261)
-      (2) berhenti hapus source.mp4 saat job URL selesai (app.py ~1294) → sumber menetap di disk
-      (3) endpoint POST /jobs/{id}/clips/{i}/recut (potong ulang + track_and_crop)
+- [x] Tahap 4b — Trim start/end + render ulang (endpoint /trim & /recut, editor satu tombol Terapkan)
+- [x] STT = Whisper lokal (medium/cuda/float16). YouTube subtitle & Groq Whisper dimatikan
+      via `stt_backend: "whisper"` + `try_youtube_subs_first: false`. Bahasa (id/en/ar) diteruskan.
+- [x] Perbaikan: cleanup hormati project tersimpan; job gagal → status error (bukan "done");
+      model Groq → `openai/gpt-oss-120b` (llama-3.3-70b kini Enterprise/404);
+      cache transkrip per-bahasa; upload tak bocor saat job gagal; encoder auto-detect.
 
-CATATAN: verifikasi build (python syntax check + tsc) belum dijalankan karena tool
-eksekusi sempat kali tak tersedia. Jalankan sebelum anggap final:
+CATATAN: verifikasi build sebelum anggap final:
   python -c "import ast; ast.parse(open('backend/api.py',encoding='utf-8').read())"
   cd frontend && npx tsc --noEmit

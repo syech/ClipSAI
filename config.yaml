@@ -4,14 +4,18 @@
 
 ai:
   # --- STT (Speech-to-Text) ---
-  # Urutan otomatis: YouTube subtitle → Groq Whisper → Whisper lokal
-  stt_backend: "groq"                # "groq" (cloud) atau "whisper" (lokal GPU)
-  try_youtube_subs_first: true       # Coba download subtitle YouTube dulu (gratis, cepat)
+  # Mode aktif: Whisper LOKAL saja (tanpa cloud, tanpa subtitle YouTube).
+  # Jalur lama (YouTube subtitle → Groq Whisper) masih ada di kode dan bisa
+  # dihidupkan lagi dengan stt_backend: "groq" + try_youtube_subs_first: true.
+  stt_backend: "whisper"             # "whisper" (lokal GPU) atau "groq" (cloud)
+  try_youtube_subs_first: false      # Matikan: transkrip selalu dari Whisper lokal
   groq_model: "whisper-large-v3"
-  groq_language: "id"                # Bahasa transkrip (kosongkan untuk auto-detect)
+  groq_language: "id"                # Bahasa default bila user tidak memilih
   groq_timeout_seconds: 60
   groq_retries: 3
   whisper_model: "medium"            # Model lokal: tiny/base/small/medium/large-v3
+  whisper_device: "cuda"             # "cuda" (GPU) atau "cpu"; otomatis fallback ke CPU
+  whisper_compute_type: "float16"    # float16 (GPU), int8_float16, atau int8 (CPU)
   vad_filter: true                   # Skip silence di Whisper (lebih cepat & bersih)
   audio_extract_bitrate_kbps: 64     # Bitrate audio untuk Groq (32-64 kbps)
 
@@ -21,7 +25,10 @@ ai:
   temperature: 0.3
 
   # Groq LLM
-  groq_llm_model: "llama-3.3-70b-versatile"
+  # PENTING: "llama-3.3-70b-versatile" kini berstatus Enterprise → akun free tier
+  # dibalas 404 model_not_found. "openai/gpt-oss-120b" tersedia di free tier.
+  # Alternatif lebih ringan/cepat: "openai/gpt-oss-20b".
+  groq_llm_model: "openai/gpt-oss-120b"
   groq_max_chars_single_call: 5000   # Threshold single-call (konservatif untuk TPM 12k)
   groq_tpm_limit: 12000              # Token per menit (free tier)
   groq_tpm_safety_margin: 0.75       # Sisakan 25% headroom
