@@ -23,15 +23,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-# --- pastikan root project ada di sys.path agar `import app` berhasil ---
-ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# --- pastikan folder backend/ ada di sys.path agar `import app` / `import
+# active_speaker` berhasil, dan alias "app" menunjuk ke app.py milik backend.
+BACKEND_DIR = Path(__file__).resolve().parent
+ROOT = BACKEND_DIR.parent
+for _p in (ROOT, BACKEND_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 # Mengimpor app.py TIDAK men-launch Gradio (dilindungi if __name__ == "__main__").
 # Alias "app" juga didaftarkan di sys.modules supaya `from active_speaker import
 # render_clip` di dalam process_clip_pipeline tidak memicu impor ulang app.py
 # (yang akan memuat model Whisper kedua kali).
+# config.yaml ada di root project; sys.path juga sudah memuat backend/.
 import app as clipsai  # noqa: E402
 sys.modules.setdefault("app", clipsai)
 
