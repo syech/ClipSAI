@@ -4,7 +4,7 @@
 > kita berhenti* tanpa user mengulang konteks. Perbarui bagian "Posisi terkini"
 > dan "Langkah berikut" di akhir setiap sesi kerja.
 
-Terakhir diperbarui: **2026-12-01**
+Terakhir diperbarui: **2026-12-02**
 
 ## Posisi terkini (yang sudah selesai & terverifikasi)
 
@@ -40,13 +40,22 @@ Tahap yang **sudah selesai**:
 
 ## Sedang berjalan / pekerjaan tak selesai
 
-- **Tidak ada yang menggantung.** Relokasi `app.py`/`active_speaker.py` ke
-  `backend/`, `PROJECT_ROOT`, `backend/api.py`, `.gitignore`, dan dokumen
-  (`README.md`, `CLAUDE.md`, `docs/`, `.env.example`) **sudah di-commit** di
-  branch `master`.
-- Catatan: `backend/app.py` & `backend/active_speaker.py` masih menampilkan
-  modifikasi *whitespace/CRLF-only* di working tree (bukan perubahan konten) —
-  aman diabaikan, akan hilang setelah `git checkout` / normalisasi line-ending.
+- Relokasi `app.py`/`active_speaker.py` ke `backend/`, `backend/api.py`,
+  `.gitignore`, dan dokumen (`README.md`, `CLAUDE.md`, `docs/`, `.env.example`)
+  **sudah di-commit** di branch `master`.
+- Catatan: perbaikan `PROJECT_ROOT` di `backend/app.py` & `_PROJECT_ROOT` di
+  `backend/active_speaker.py` (resolve `.env`, `config.yaml`, `clipsai.log`,
+  `output_clips/` ke root setelah relokasi) **sudah ada di working tree dan
+  di-commit pada sesi 2026-12-02**. Sebelumnya STATUS salah menyebutnya
+  "whitespace-only" — ternyata perubahan konten nyata yang wajib di-commit,
+  karena tanpa itu checkout bersih mencari `config.yaml` di `backend/` dan gagal.
+- **Temuan 2026-12-02:** `torch` terpasang build **CPU** (`2.15.0+cpu`,
+  `torch.cuda.is_available() = False`) padahal ada RTX 3070. Akibatnya YOLOv8
+  face tracking jalan di CPU (lambat); Whisper tetap CUDA karena lewat
+  `ctranslate2`. Perbaikan: install ulang torch build CUDA (lihat langkah 3).
+- Sisa folder job gagal/kosong di `output_clips/clips/` (`343cde24` kosong,
+  `b11951ae` & `848d346a` cuma 1 file) + satu upload 171 MB di `_uploads/` —
+  bisa dibersihkan kapan saja.
 - **Isu terbuka (bukan blocker):** yt-dlp gagal download dari YouTube
   (`Failed to decrypt with DPAPI`, perlu cookies Edge / update yt-dlp; lihat
   `README_devB.md`). Tidak memblokir pipeline inti.
@@ -55,13 +64,26 @@ Tahap yang **sudah selesai**:
 
 1. **Verifikasi end-to-end satu job** dari upload sampai galeri klip dengan
    Whisper CUDA — pastikan transkrip + potong + tracking jalan mulus.
+   (Belum dijalankan ulang; rencana 2026-12-02: `POST /jobs` pakai video
+   yang sudah ada di `_uploads/`, pantau SSE, lalu catat hasilnya di sini.)
 2. **Tahap E (dokumentasi, nol risiko)** — tandai UI Gradio sebagai legacy di
    header `backend/app.py`.
-3. **Tahap D (opsional)** — efisiensi deteksi wajah: mode `auto` saat ini
+3. **Install torch build CUDA** agar face tracking (YOLOv8) jalan di GPU,
+   bukan CPU:
+   ```bash
+   pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
+   ```
+   (sesuaikan `cu121` dengan driver/CUDA mesin). Verifikasi:
+   `python -c "import torch; print(torch.cuda.is_available())"` → `True`.
+   Setelah itu impor `active_speaker` harus tidak lagi mencetak
+   "fallback ke CPU".
+4. **Tahap D (opsional)** — efisiensi deteksi wajah: mode `auto` saat ini
    mendeteksi wajah dua kali (`count_speakers` lalu `track_and_*`). Optimasi
    minor, aman ditinggalkan.
-4. (Bila perlu download YouTube) update `yt-dlp` / pakai cookies Edge sesuai
-   troubleshooting `README_devB.md`.
+5. (Bila perlu download YouTube) update `yt-dlp` / pakai cookies Edge sesuai
+   troubleshooting `README_devB.md`. Catatan: yt-dlp terpasang `2026.10.26`,
+   masih kena `Failed to decrypt with DPAPI` pada percobaan pertama (lalu
+   berhasil di retry) — bukan blocker.
 
 ## Cara kerja di repo ini (ringkas)
 

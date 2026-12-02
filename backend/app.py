@@ -36,8 +36,11 @@ from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dotenv import load_dotenv
 
+# Root project = satu level di atas folder backend/ (tempat config.yaml, .env, output_clips/).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
 # Load .env file otomatis (API keys tidak perlu diset manual tiap kali)
-load_dotenv(Path(__file__).parent / ".env")
+load_dotenv(PROJECT_ROOT / ".env")
 
 try:
     import torch  # noqa: F401 - load cuDNN torch sebelum ctranslate2
@@ -52,7 +55,7 @@ import yt_dlp
 # ==========================================
 # 1. LOGGING
 # ==========================================
-LOG_PATH = Path(__file__).parent / "clipsai.log"
+LOG_PATH = PROJECT_ROOT / "clipsai.log"
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - [%(threadName)s] - %(message)s',
@@ -69,7 +72,7 @@ logger = logging.getLogger(__name__)
 # ==========================================
 # 2. CONFIGURATION
 # ==========================================
-CONFIG_PATH = Path(__file__).parent / "config.yaml"
+CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 
 
 def load_config(path: Path) -> dict:
@@ -152,7 +155,7 @@ OLLAMA_RETRY_BASE = config['ai']['ollama_retry_base_seconds']
 MAX_PARALLEL_CHUNKS = config['ai']['max_parallel_chunks']
 
 # --- App Config ---
-OUTPUT_DIR = Path(config['app']['output_dir'])
+OUTPUT_DIR = PROJECT_ROOT / config['app']['output_dir']
 MAX_VIDEO_MINUTES = config['app']['max_video_minutes']
 MAX_CONCURRENT_JOBS = config['app']['max_concurrent_jobs']
 CUT_WORKERS = config['app']['cut_workers']

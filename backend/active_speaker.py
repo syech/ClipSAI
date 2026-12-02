@@ -8,7 +8,9 @@ from ultralytics import YOLO
 # ==========================================
 # 1. LOAD KONFIGURASI & MODEL YOLOv8
 # ==========================================
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), 'config.yaml')
+# Root project = satu level di atas folder backend/ (tempat config.yaml berada).
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_PATH = os.path.join(_PROJECT_ROOT, 'config.yaml')
 if os.path.exists(CONFIG_PATH):
     with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
