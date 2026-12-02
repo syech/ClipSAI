@@ -64,8 +64,11 @@ Tahap yang **sudah selesai**:
 
 1. **Verifikasi end-to-end satu job** dari upload sampai galeri klip dengan
    Whisper CUDA — pastikan transkrip + potong + tracking jalan mulus.
-   (Belum dijalankan ulang; rencana 2026-12-02: `POST /jobs` pakai video
-   yang sudah ada di `_uploads/`, pantau SSE, lalu catat hasilnya di sini.)
+   (Selesai 2026-12-02: 3 job sukses lewat `POST /jobs` pakai video 150s di
+   `_uploads/`, semua menghasilkan 3 klip 1080×1920. `speaker_mode=auto`
+   tercatat di masing-masing klip.)
+2. **Tahap E (dokumentasi, nol risiko)** — tandai UI Gradio sebagai legacy di
+   header `backend/app.py` (belum dilakukan).
 2. **Tahap E (dokumentasi, nol risiko)** — tandai UI Gradio sebagai legacy di
    header `backend/app.py`.
 3. **Install torch build CUDA** agar face tracking (YOLOv8) jalan di GPU,
@@ -77,10 +80,16 @@ Tahap yang **sudah selesai**:
    `python -c "import torch; print(torch.cuda.is_available())"` → `True`.
    Setelah itu impor `active_speaker` harus tidak lagi mencetak
    "fallback ke CPU".
-4. **Tahap D (opsional)** — efisiensi deteksi wajah: mode `auto` saat ini
+4. **Bug perbaikan 2026-12-02:** Whisper lokal runtime gagal dengan
+   "cublas64_12.dll is not found" walaupun model sukses dimuat, karena
+   ctranslate2 memuat DLL lewat LoadLibrary (abaikan `os.add_dll_directory`)
+   dan `nvidia/*/bin` belum ada di Windows PATH. Fix di `backend/app.py`:
+   tambah `nvidia/*/bin` ke `os.environ["PATH"]` sebelum `WhisperModel`.
+   Verifikasi: log tidak boleh mencetak "Fallback ke CPU/int8" saat transkripsi.
+5. **Tahap D (opsional)** — efisiensi deteksi wajah: mode `auto` saat ini
    mendeteksi wajah dua kali (`count_speakers` lalu `track_and_*`). Optimasi
    minor, aman ditinggalkan.
-5. (Bila perlu download YouTube) update `yt-dlp` / pakai cookies Edge sesuai
+6. (Bila perlu download YouTube) update `yt-dlp` / pakai cookies Edge sesuai
    troubleshooting `README_devB.md`. Catatan: yt-dlp terpasang `2026.10.26`,
    masih kena `Failed to decrypt with DPAPI` pada percobaan pertama (lalu
    berhasil di retry) — bukan blocker.

@@ -6,6 +6,11 @@ Backend AI:
 - STT: YouTube subtitle (gratis) → Groq Whisper (cloud) → Whisper lokal (GPU)
 - LLM: Groq (cloud) → Ollama (lokal)
 
+UI:
+- Utama: Next.js (frontend/) melalui FastAPI (backend/api.py).
+- Gradio di bawah `if __name__ == "__main__"` = LEGACY, hanya cadangan/
+  pengembangan, tidak dipakai UI utama.
+
 Fitur utama:
 - Multi-backend dengan automatic fallback chain
 - Parallel chunk analysis + parallel ffmpeg cutting
@@ -41,6 +46,44 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Load .env file otomatis (API keys tidak perlu diset manual tiap kali)
 load_dotenv(PROJECT_ROOT / ".env")
+
+
+def _register_nvidia_dll_dirs() -> None:
+    """Daftarkan folder DLL CUDA dari paket pip `nvidia-*` ke search path Windows.
+
+    ctranslate2 memuat cublas64_12.dll secara dinamis saat inferensi GPU. Di
+    Windows, DLL itu ada di site-packages/nvidia/*/bin tetapi TIDAK otomatis
+    dicari, sehingga muncul "Library cublas64_12.dll is not found" walaupun
+    paketnya terpasang. Menambahkannya di sini memperbaiki jalur CUDA Whisper.
+    Aman di Linux/macOS dan bila paket nvidia tidak ada (no-op).
+    """
+    if os.name != "nt" or not hasattr(os, "add_dll_directory"):
+        return
+    import site
+    import glob
+
+    roots = set(site.getsitepackages() or [])
+    try:
+        roots.add(site.getusersitepackages())
+    except Exception:
+        pass
+    dll_dirs = [
+        d for root in roots
+        for d in glob.glob(os.path.join(root, "nvidia", "*", "bin"))
+        if os.path.isdir(d)
+    ]
+    # ctranslate2 memuat cublas lewat LoadLibrary biasa (bukan LoadLibraryEx),
+    # yang mengabaikan os.add_dll_directory → PATH tetap wajib ikut diisi.
+    if dll_dirs:
+        os.environ["PATH"] = os.pathsep.join(dll_dirs + [os.environ.get("PATH", "")])
+    for dll_dir in dll_dirs:
+        try:
+            os.add_dll_directory(dll_dir)
+        except OSError:
+            pass
+
+
+_register_nvidia_dll_dirs()
 
 try:
     import torch  # noqa: F401 - load cuDNN torch sebelum ctranslate2
@@ -275,6 +318,39 @@ if STT_BACKEND == "whisper":
         whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
 else:
     logger.info(f"STT backend = 'groq' (cloud). Whisper lokal tidak dimuat.")
+
+
+def transcribe_local(source_file: str, language: str) -> str:
+    """Transkripsi via Whisper lokal, format "[start - end] teks" per segmen.
+
+    Bila inferensi di GPU gagal (mis. cublas64_12.dll tak termuat walau model
+    sempat dimuat saat startup), turun sekali ke CPU/int8 supaya job tidak mati
+    total — dulu kegagalan ini langsung mengembalikan error dan job berhenti.
+    """
+    global whisper_model
+
+    def _run(model: WhisperModel) -> str:
+        with _whisper_lock:
+            segments, _info = model.transcribe(
+                source_file, beam_size=5,
+                language=language,
+                word_timestamps=True, vad_filter=VAD_FILTER,
+            )
+            return "".join(
+                f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}\n"
+                for seg in segments
+            )
+
+    try:
+        return _run(whisper_model)
+    except Exception as e:
+        if whisper_model is None or WHISPER_DEVICE == "cpu":
+            raise
+        logger.warning(
+            f"Whisper {WHISPER_DEVICE} gagal saat transkripsi: {e}. Fallback ke CPU/int8."
+        )
+        whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        return _run(whisper_model)
 
 
 @lru_cache(maxsize=1)
@@ -1179,17 +1255,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             if STT_BACKEND == "whisper" and whisper_model is not None:
                 progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
                 try:
-                    with _whisper_lock:
-                        segments, _info = whisper_model.transcribe(
-                            source_file, beam_size=5,
-                            language=stt_language,
-                            word_timestamps=True, vad_filter=VAD_FILTER,
-                        )
-                        segment_transcript = ""
-                        for seg in segments:
-                            segment_transcript += (
-                                f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}\n"
-                            )
+                    segment_transcript = transcribe_local(source_file, stt_language)
                 except Exception as e:
                     return f"❌ Transkripsi lokal gagal: {e}", []
 
@@ -1218,18 +1284,10 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             # 4) Whisper lokal sebagai jaring pengaman terakhir (backend groq).
             if segment_transcript is None and STT_BACKEND != "whisper":
                 progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
+                if whisper_model is None:
+                    return "❌ Whisper model tidak tersedia (stt_backend bukan 'whisper').", []
                 try:
-                    with _whisper_lock:
-                        if whisper_model is None:
-                            return "❌ Whisper model tidak tersedia (stt_backend bukan 'whisper').", []
-                        segments, _info = whisper_model.transcribe(
-                            source_file, beam_size=5,
-                            language=stt_language,
-                            word_timestamps=True, vad_filter=VAD_FILTER,
-                        )
-                        segment_transcript = ""
-                        for seg in segments:
-                            segment_transcript += f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}\n"
+                    segment_transcript = transcribe_local(source_file, stt_language)
                 except Exception as e:
                     return f"❌ Transkripsi lokal gagal: {e}", []
 
