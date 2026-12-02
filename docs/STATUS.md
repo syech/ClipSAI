@@ -4,7 +4,7 @@
 > kita berhenti* tanpa user mengulang konteks. Perbarui bagian "Posisi terkini"
 > dan "Langkah berikut" di akhir setiap sesi kerja.
 
-Terakhir diperbarui: **2026-12-02**
+Terakhir diperbarui: **2026-12-03**
 
 ## Posisi terkini (yang sudah selesai & terverifikasi)
 
@@ -42,57 +42,42 @@ Tahap yang **sudah selesai**:
 
 - Relokasi `app.py`/`active_speaker.py` ke `backend/`, `backend/api.py`,
   `.gitignore`, dan dokumen (`README.md`, `CLAUDE.md`, `docs/`, `.env.example`)
-  **sudah di-commit** di branch `master`.
-- Catatan: perbaikan `PROJECT_ROOT` di `backend/app.py` & `_PROJECT_ROOT` di
-  `backend/active_speaker.py` (resolve `.env`, `config.yaml`, `clipsai.log`,
-  `output_clips/` ke root setelah relokasi) **sudah ada di working tree dan
-  di-commit pada sesi 2026-12-02**. Sebelumnya STATUS salah menyebutnya
-  "whitespace-only" — ternyata perubahan konten nyata yang wajib di-commit,
-  karena tanpa itu checkout bersih mencari `config.yaml` di `backend/` dan gagal.
-- **Temuan 2026-12-02:** `torch` terpasang build **CPU** (`2.15.0+cpu`,
-  `torch.cuda.is_available() = False`) padahal ada RTX 3070. Akibatnya YOLOv8
-  face tracking jalan di CPU (lambat); Whisper tetap CUDA karena lewat
-  `ctranslate2`. Perbaikan: install ulang torch build CUDA (lihat langkah 3).
-- Sisa folder job gagal/kosong di `output_clips/clips/` (`343cde24` kosong,
-  `b11951ae` & `848d346a` cuma 1 file) + satu upload 171 MB di `_uploads/` —
-  bisa dibersihkan kapan saja.
+  **sudah di-commit** di branch `master` (377743f).
+- Perbaikan `PROJECT_ROOT` di `backend/app.py` & `_PROJECT_ROOT` di
+  `backend/active_speaker.py` **di-commit** (353e0d5): resolve `.env`,
+  `config.yaml`, `clipsai.log`, `output_clips/` ke root setelah relokasi ke
+  `backend/`. Tanpa ini checkout bersih gagal menemukan `config.yaml`.
+- Whisper CUDA di Windows diperbaiki dan **di-commit** (c9cceed):
+  `backend/app.py` mendaftarkan `nvidia/*/bin` (cublas64_12.dll, dll.) ke
+  Windows PATH sebelum `WhisperModel` — ctranslate2 memuat DLL via
+  `LoadLibrary` yang abaikan `os.add_dll_directory`. Fungsi `transcribe_local()`
+  diekstrak agar fallback ke CPU/int8 dicek di runtime saat inferensi gagal.
+  Verifikasi E2E: log tidak mencetak "Fallback ke CPU/int8"; 3 job sukses,
+  masing-masing 3 klip 1080×1920, `speaker_mode=auto` tercatat.
+- UI Gradio ditandai LEGACY di header docstring `backend/app.py` (tahap E).
+- Folder job gagal/orphan (`343cde24`, `848d346a`, `b11951ae`) dibersihkan
+  dari `output_clips/clips/`.
+- Sisa upload 171 MB masih ada di `output_clips/_uploads/` (56aa4aee…mp4) —
+  bisa dihapus bila tidak diperlukan lagi.
+
+- `torch` masih build **CPU** (`2.15.0+cpu`, `torch.cuda.is_available() =
+  False`) padahal ada RTX 3070 → YOLOv8 face tracking jalan CPU (lambat).
+  Whisper tetap CUDA via ctranslate2. **Langkah berikut utama:**
+  ```bash
+  pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
+  ```
+  Verifikasi: `python -c "import torch; print(torch.cuda.is_available())"` → `True`.
+
 - **Isu terbuka (bukan blocker):** yt-dlp gagal download dari YouTube
   (`Failed to decrypt with DPAPI`, perlu cookies Edge / update yt-dlp; lihat
   `README_devB.md`). Tidak memblokir pipeline inti.
 
-## Langkah berikut (prioritas, konkret untuk besok)
+## Langkah berikut (prioritas, konkret)
 
-1. **Verifikasi end-to-end satu job** dari upload sampai galeri klip dengan
-   Whisper CUDA — pastikan transkrip + potong + tracking jalan mulus.
-   (Selesai 2026-12-02: 3 job sukses lewat `POST /jobs` pakai video 150s di
-   `_uploads/`, semua menghasilkan 3 klip 1080×1920. `speaker_mode=auto`
-   tercatat di masing-masing klip.)
-2. **Tahap E (dokumentasi, nol risiko)** — tandai UI Gradio sebagai legacy di
-   header `backend/app.py` (belum dilakukan).
-2. **Tahap E (dokumentasi, nol risiko)** — tandai UI Gradio sebagai legacy di
-   header `backend/app.py`.
-3. **Install torch build CUDA** agar face tracking (YOLOv8) jalan di GPU,
-   bukan CPU:
-   ```bash
-   pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
-   ```
-   (sesuaikan `cu121` dengan driver/CUDA mesin). Verifikasi:
-   `python -c "import torch; print(torch.cuda.is_available())"` → `True`.
-   Setelah itu impor `active_speaker` harus tidak lagi mencetak
-   "fallback ke CPU".
-4. **Bug perbaikan 2026-12-02:** Whisper lokal runtime gagal dengan
-   "cublas64_12.dll is not found" walaupun model sukses dimuat, karena
-   ctranslate2 memuat DLL lewat LoadLibrary (abaikan `os.add_dll_directory`)
-   dan `nvidia/*/bin` belum ada di Windows PATH. Fix di `backend/app.py`:
-   tambah `nvidia/*/bin` ke `os.environ["PATH"]` sebelum `WhisperModel`.
-   Verifikasi: log tidak boleh mencetak "Fallback ke CPU/int8" saat transkripsi.
-5. **Tahap D (opsional)** — efisiensi deteksi wajah: mode `auto` saat ini
-   mendeteksi wajah dua kali (`count_speakers` lalu `track_and_*`). Optimasi
-   minor, aman ditinggalkan.
-6. (Bila perlu download YouTube) update `yt-dlp` / pakai cookies Edge sesuai
-   troubleshooting `README_devB.md`. Catatan: yt-dlp terpasang `2026.10.26`,
-   masih kena `Failed to decrypt with DPAPI` pada percobaan pertama (lalu
-   berhasil di retry) — bukan blocker.
+1. Install torch build CUDA (langkah 1 di atas) agar face tracking jalan GPU.
+2. Tahap D (opsional): efisiensi deteksi wajah mode `auto` (YOLO dua kali:
+   `count_speakers` lalu `track_and_*`). Aman ditinggalkan.
+3. (Bila perlu YouTube) update yt-dlp / cookies Edge.
 
 ## Cara kerja di repo ini (ringkas)
 
