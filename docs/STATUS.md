@@ -60,6 +60,14 @@ Tahap yang **sudah selesai**:
 - Sisa upload 171 MB masih ada di `output_clips/_uploads/` (56aa4aee…mp4) —
   bisa dihapus bila tidak diperlukan lagi.
 
+- [x] **E2E dengan tracking GPU lolos** (2026-12-03, job `71719078de20`):
+  upload 171 detik, `speaker_mode=auto`, 3 klip 1080×1920 (32,5/35/33 detik),
+  skor 92/91/88. Whisper `cuda/float16` tanpa fallback, NVENC terdeteksi,
+  tanpa error. Waktu: transkripsi ~33 s, analisis ~3 s, cut+tracking ~23 s
+  (total ~59 s). Benchmark YOLO: **102,6 fps (cuda) vs 46,8 fps (cpu)** →
+  ~2,2× lebih cepat. Endpoint `/projects` & `/jobs/{id}/clips/{n}/video` OK.
+  Catatan: `job_id` API ≠ `job_id` pipeline internal (cari folder lewat
+  `meta.json`/`_path`, jangan cocokkan string ID).
 - [x] **torch CUDA terpasang** (2026-12-03): `torch 2.14.1+cu126` +
   `torchvision 0.29.1+cu126` → `torch.cuda.is_available() = True`,
   RTX 3070 (sm_86) terdeteksi. YOLO terverifikasi di `cuda:0` (~34 MB VRAM
@@ -79,9 +87,7 @@ Tahap yang **sudah selesai**:
 
 ## Langkah berikut (prioritas, konkret)
 
-1. E2E ulang dengan face tracking GPU: jalankan 1 job `speaker_mode=auto`,
-   bandingkan durasi tahap tracking vs sebelumnya (CPU) di `clipsai.log`.
-2. Keandalan job (lihat diskusi 2026-12-03):
+1. Keandalan job (lihat diskusi 2026-12-03):
    - job `running` tanpa timeout bisa menyandera semaphore (maks 1 job) →
      perlu heartbeat/timeout per tahap.
    - job yang mati di tengah proses hilang total (meta.json hanya ditulis saat
