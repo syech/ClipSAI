@@ -60,13 +60,18 @@ Tahap yang **sudah selesai**:
 - Sisa upload 171 MB masih ada di `output_clips/_uploads/` (56aa4aee…mp4) —
   bisa dihapus bila tidak diperlukan lagi.
 
-- `torch` masih build **CPU** (`2.15.0+cpu`, `torch.cuda.is_available() =
-  False`) padahal ada RTX 3070 → YOLOv8 face tracking jalan CPU (lambat).
-  Whisper tetap CUDA via ctranslate2. **Langkah berikut utama:**
+- [x] **torch CUDA terpasang** (2026-12-03): `torch 2.14.1+cu126` +
+  `torchvision 0.29.1+cu126` → `torch.cuda.is_available() = True`,
+  RTX 3070 (sm_86) terdeteksi. YOLO terverifikasi di `cuda:0` (~34 MB VRAM
+  saat inferensi), ctranslate2 tetap melihat 1 GPU (Whisper `float16` aman).
+  Catatan: Python 3.13 **belum punya wheel `torch 2.15+cuXX`**, jadi versi
+  diturunkan ke 2.14.1; jangan pakai `cu121` (tidak ada wheel cp313).
   ```bash
-  pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu121
+  pip install --force-reinstall torch==2.14.1 torchvision==0.29.1 \
+    --index-url https://download.pytorch.org/whl/cu126
   ```
-  Verifikasi: `python -c "import torch; print(torch.cuda.is_available())"` → `True`.
+  Sisa peringatan pip (bukan blocker): `selenium` minta `typing_extensions~=4.14`,
+  terpasang 4.16.
 
 - **Isu terbuka (bukan blocker):** yt-dlp gagal download dari YouTube
   (`Failed to decrypt with DPAPI`, perlu cookies Edge / update yt-dlp; lihat
@@ -74,10 +79,20 @@ Tahap yang **sudah selesai**:
 
 ## Langkah berikut (prioritas, konkret)
 
-1. Install torch build CUDA (langkah 1 di atas) agar face tracking jalan GPU.
-2. Tahap D (opsional): efisiensi deteksi wajah mode `auto` (YOLO dua kali:
-   `count_speakers` lalu `track_and_*`). Aman ditinggalkan.
-3. (Bila perlu YouTube) update yt-dlp / cookies Edge.
+1. E2E ulang dengan face tracking GPU: jalankan 1 job `speaker_mode=auto`,
+   bandingkan durasi tahap tracking vs sebelumnya (CPU) di `clipsai.log`.
+2. Keandalan job (lihat diskusi 2026-12-03):
+   - job `running` tanpa timeout bisa menyandera semaphore (maks 1 job) →
+     perlu heartbeat/timeout per tahap.
+   - job yang mati di tengah proses hilang total (meta.json hanya ditulis saat
+     selesai) → tulis meta awal `status: running`, tandai `interrupted` saat boot.
+   - `/recut` (lock sendiri) bisa jalan bersamaan dengan job utama di GPU yang
+     sama → satukan lock.
+3. Bottleneck GPU 8 GB: Whisper `medium` + YOLO + Ollama `qwen2.5:14b` (>8 GB,
+   offload RAM) bisa rebutan GPU saat Groq kena rate-limit. Pertimbangkan
+   Whisper `small` (perlu keputusan kualitas vs kecepatan).
+4. Tahap D (opsional): deteksi wajah 2x di mode `auto`.
+5. (Bila perlu YouTube) update yt-dlp / cookies Edge.
 
 ## Cara kerja di repo ini (ringkas)
 
