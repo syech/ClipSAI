@@ -138,6 +138,7 @@ def _save_meta(job: Job) -> None:
         "saved": job.saved,
         "message": job.message,
         "status": job.status,
+        "finished_at": job.finished_at,
         "content_type": job.content_type,
         "aspect_ratio": job.aspect_ratio,
         "language": job.language,
@@ -189,6 +190,9 @@ def _load_jobs() -> None:
             language=meta.get("language", "id"),
             percent=100.0,
             finished=True,
+            # Dipakai pemangkasan memori; meta lama tanpa field ini pakai
+            # created_at supaya job hasil restart tetap bisa dipangkas.
+            finished_at=meta.get("finished_at") or meta.get("created_at"),
         )
         job.result = [
             {
@@ -214,8 +218,8 @@ def _cleanup_unsaved() -> int:
     Kebersihan job:
       - Belum disave & melewati TTL → hapus folder dari disk DAN buang dari JOBS.
       - Sudah selesai (done/error) & finished_at melewati TTL → buang dari JOBS
-        (memori) TAPI biarkan file on-disk utuh (project yang disave tetap bisa
-        diakses; folder belum disave yang masih dalam TTL tidak disentuh).
+        (memori) TAPI biarkan file on-disk utuh. Project yang sudah DISAVE tidak
+        dipangkas; folder yang sudah hilang dari disk tetap dibuang dari memori.
     Return jumlah entri yang dibuang dari JOBS.
     """
     now = time.time()
@@ -237,9 +241,15 @@ def _cleanup_unsaved() -> int:
             removed += 1
             continue
 
-        # --- job selesai yang lama: buang dari memori, biarkan file on-disk ---
+        # --- job selesai yang folder disk-nya sudah lenyap: buang dari memori ---
+        # Project yang DISAVE sengaja TIDAK dipangkas: kalau dibuang dari JOBS,
+        # halaman Hasil/Editor-nya 404 walau file masih ada di disk. Jumlah
+        # project disave kecil (dikurasi user), jadi tak membebani memori.
         if (job.status in ("done", "error") and job.finished_at is not None
                 and now - job.finished_at >= UNSAVED_TTL_SECONDS):
+            d = _job_dir(job)
+            if job.saved and d and d.is_dir():
+                continue
             with _JOBS_LOCK:
                 JOBS.pop(job.id, None)
             removed += 1
@@ -254,7 +264,7 @@ def _cleanup_loop() -> None:
         try:
             n = _cleanup_unsaved()
             if n:
-                print(f"[cleanup] {n} project belum disave dihapus (>24 jam).")
+                print(f"[cleanup] {n} entri job kadaluarsa dibersihkan (>24 jam).")
         except Exception as e:  # noqa: BLE001
             print(f"[cleanup] error: {e}", file=sys.stderr)
 
