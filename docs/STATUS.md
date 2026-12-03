@@ -60,6 +60,24 @@ Tahap yang **sudah selesai**:
 - Sisa upload 171 MB masih ada di `output_clips/_uploads/` (56aa4aee…mp4) —
   bisa dihapus bila tidak diperlukan lagi.
 
+- [x] **Perbaikan Groq chunking (A+B+C) + terukur** (2026-12-03): job 35 menit
+  yang sama (`1559e68e` vs baseline `075b84bb`). Analisis LLM **19,2 menit →
+  6,1 menit (3,2×)**, dan **0 chunk jatuh ke Ollama** (baseline: 5/10 chunk).
+  Perubahan:
+  - `_GroqRateLimiter.acquire()` mengembalikan id reservasi; `reconcile()`
+    mengganti prediksi dengan `usage` asli dari Groq (dulu reservasi
+    over-estimate 1,66× tidak pernah dikoreksi → dua chunk paralel saling
+    menolak di TPM 12k).
+  - Reservasi output pakai `400 + 400×num_clips`, bukan plafon `max_tokens`.
+  - `_estimate_tokens` dikalibrasi dari `prompt_tokens` asli (EMA 0,8/0,2),
+    rasio awal 1,6 char/token bergerak otomatis.
+  - `groq_rate_limit_max_wait_seconds: 30 → 70` (> jendela 60s). Dulu 30s
+    membuat tiap chunk yang perlu tunggu ~60s langsung lempar ke Ollama
+    (~4 menit/chunk); kini menunggu Groq (3–4 detik/chunk).
+  Biaya tersisa: rate limiter tetap menunggu sisa jendela (~60s) per chunk
+  karena reservasi terjadi sebelum respons; throughput aktual ~28,3k token
+  per job. Total job 35 menit: 12,5 menit (transkripsi 222s, analisis 365s,
+  cut+track 165s). Kualitas tidak berubah (10 klip, skor 91–94).
 - [x] **E2E dengan tracking GPU lolos** (2026-12-03, job `71719078de20`):
   upload 171 detik, `speaker_mode=auto`, 3 klip 1080×1920 (32,5/35/33 detik),
   skor 92/91/88. Whisper `cuda/float16` tanpa fallback, NVENC terdeteksi,

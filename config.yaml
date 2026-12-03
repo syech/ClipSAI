@@ -32,10 +32,10 @@ ai:
   groq_max_chars_single_call: 5000   # Threshold single-call (konservatif untuk TPM 12k)
   groq_tpm_limit: 12000              # Token per menit (free tier)
   groq_tpm_safety_margin: 0.75       # Sisakan 25% headroom
-  groq_rate_limit_max_wait_seconds: 30 # Maks tunggu kuota TPM sebelum fallback ke Ollama.
-                                       # Dinaikkan dari 8: biar lebih banyak chunk ditangani
-                                       # Groq 70B (kualitas pilih klip FYP lebih baik) daripada
-                                       # jatuh ke Ollama lokal. Ongkosnya: jeda tunggu saat TPM penuh.
+  groq_rate_limit_max_wait_seconds: 70 # Maks tunggu kuota TPM sebelum fallback ke Ollama.
+                                       # Harus > jendela 60s rate limiter: menunggu ~60s di
+                                       # Groq (3-4s/chunk) jauh lebih baik daripada jatuh ke
+                                       # Ollama (~4 menit/chunk). Dulu 30s → chunk selalu gagal.
 
   # Ollama (lokal, unlimited) — fallback saat kuota Groq penuh.
   # qwen2.5:14b: model UMUM 14B (bukan coder), penilaian momen viral & caption

@@ -738,18 +738,25 @@ class _GroqRateLimiter:
         self.window_seconds = 60.0
         self._usage: List[Tuple[float, int]] = []
         self._lock = threading.Lock()
+        # Reservasi = prediksi, bukan tagihan akhir. Setelah respons Groq
+        # datang, tagihan asli (usage) menggantikan prediksi supaya jendela
+        # 60 detik tidak dipenuhi estimasi yang terlalu besar. Tanpa ini,
+        # dua chunk paralel selalu saling menolak meski kuota masih ada.
+        self._prediction_slots: Dict[int, int] = {}
+        self._seq = 0
 
     def _prune(self, now: float) -> None:
         cutoff = now - self.window_seconds
         self._usage = [(t, tok) for t, tok in self._usage if t > cutoff]
 
-    def acquire(self, estimated_tokens: int, label: str = "", max_wait: Optional[float] = None) -> None:
+    def acquire(self, estimated_tokens: int, label: str = "", max_wait: Optional[float] = None) -> int:
+        """Pesan slot token; return id reservasi untuk `reconcile` nanti."""
         with self._lock:
             if estimated_tokens >= self.safe_limit:
                 now = time.time()
                 self._prune(now)
                 self._usage.append((now, estimated_tokens))
-                return
+                return -1
 
             while True:
                 now = time.time()
@@ -757,7 +764,9 @@ class _GroqRateLimiter:
                 current_usage = sum(tok for _, tok in self._usage)
                 if current_usage + estimated_tokens <= self.safe_limit:
                     self._usage.append((now, estimated_tokens))
-                    return
+                    self._seq += 1
+                    self._prediction_slots[self._seq] = len(self._usage) - 1
+                    return self._seq
                 oldest_time = self._usage[0][0] if self._usage else now
                 sleep_for = max(0.5, self.window_seconds - (now - oldest_time) + 0.5)
 
@@ -770,13 +779,46 @@ class _GroqRateLimiter:
                            f"TPM {current_usage}/{self.safe_limit}, tunggu {sleep_for:.1f}s...")
                 time.sleep(min(sleep_for, self.window_seconds))
 
+    def reconcile(self, reservation_id: int, actual_tokens: int) -> None:
+        """Ganti prediksi dengan pemakaian asli dari respons Groq."""
+        if reservation_id < 0:
+            return
+        with self._lock:
+            idx = self._prediction_slots.pop(reservation_id, None)
+            if idx is None or idx >= len(self._usage):
+                return
+            ts, _predicted = self._usage[idx]
+            self._usage[idx] = (ts, max(0, int(actual_tokens)))
+
 
 _groq_limiter = _GroqRateLimiter(GROQ_TPM_LIMIT, GROQ_TPM_SAFETY)
 
 
 def _estimate_tokens(text: str) -> int:
-    """Estimasi konservatif token (~1.6 char/token untuk teks Indonesia)."""
-    return int(len(text) / 1.6)
+    """Estimasi token untuk teks (default ~1.6 char/token, konservatif).
+
+    Rasio ini dikalibrasi ulang dari `usage.prompt_tokens` Groq yang asli
+    (lihat `_calibrate_tokens`), jadi estimasi makin akurat tiap job.
+    """
+    return int(len(text) / _CHARS_PER_TOKEN)
+
+
+# Rasio char/token terukur (EMA). Mulai konservatif; Groq membalas
+# prompt_tokens asli sehingga rasio bisa disesuaikan tanpa menebak.
+_CHARS_PER_TOKEN = 1.6
+_token_ratio_lock = threading.Lock()
+
+
+def _calibrate_tokens(text_len: int, actual_prompt_tokens: int) -> None:
+    """Perbarui rasio char/token dari pemakaian Groq yang sebenarnya."""
+    global _CHARS_PER_TOKEN
+    if text_len <= 0 or actual_prompt_tokens <= 0:
+        return
+    observed = text_len / actual_prompt_tokens
+    # Batasi ke rentang wajar supaya satu respons aneh tidak merusak estimasi.
+    observed = max(1.2, min(6.0, observed))
+    with _token_ratio_lock:
+        _CHARS_PER_TOKEN = _CHARS_PER_TOKEN * 0.8 + observed * 0.2
 
 
 # ==========================================
@@ -847,12 +889,18 @@ class SmartChunkProcessor:
         if is_reasoning:
             max_tokens = min(8192, max_tokens + 1500)
         extra = {"reasoning_effort": "low"} if is_reasoning else {}
+        # Reservasi = prediksi output, BUKAN plafon `max_tokens`. Output nyata
+        # ~300-350 token/klip; memesan plafon penuh membuat dua chunk paralel
+        # selalu menolak satu sama lain di TPM 12k.
+        reserve_out = min(max_tokens, 400 + 400 * num_clips)
 
         last_error: Optional[Exception] = None
         for attempt in range(1, GROQ_RETRIES + 1):
             try:
-                estimated = _estimate_tokens(prompt) + max_tokens
-                _groq_limiter.acquire(estimated, f"chunk {chunk_num}/{total_chunks}", max_wait=GROQ_MAX_WAIT)
+                estimated = _estimate_tokens(prompt) + reserve_out
+                reservation = _groq_limiter.acquire(
+                    estimated, f"chunk {chunk_num}/{total_chunks}", max_wait=GROQ_MAX_WAIT
+                )
 
                 response = client.chat.completions.create(
                     model=GROQ_LLM_MODEL,
@@ -862,6 +910,21 @@ class SmartChunkProcessor:
                     response_format={"type": "json_object"},
                     **extra,
                 )
+                # Ganti prediksi dengan tagihan asli + kalibrasi rasio token.
+                usage = getattr(response, "usage", None)
+                if usage is not None:
+                    prompt_tok = getattr(usage, "prompt_tokens", 0) or 0
+                    completion_tok = getattr(usage, "completion_tokens", 0) or 0
+                    _groq_limiter.reconcile(reservation, prompt_tok + completion_tok)
+                    _calibrate_tokens(len(prompt), prompt_tok)
+                    logger.info(
+                        f"[Groq] Chunk {chunk_num} usage: prompt {prompt_tok}, "
+                        f"completion {completion_tok}, total {prompt_tok + completion_tok} "
+                        f"(estimasi {estimated})"
+                    )
+                else:
+                    _groq_limiter.reconcile(reservation, estimated)
+
                 content = response.choices[0].message.content
                 if not content:
                     raise ValueError("Response kosong")
