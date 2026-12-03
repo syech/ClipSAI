@@ -1,77 +1,196 @@
-# ClipSAI
+# ClipSAI — AI-Powered Viral Clip Generator
 
-Ubah video panjang (podcast, ceramah, webinar) menjadi klip pendek vertikal
-siap-upload — lengkap dengan transkrip, caption, dan face-tracking otomatis
-supaya pembicara tetap di tengah frame.
+> **Transform long videos into viral short clips automatically** — STT → LLM Analysis → Smart Cut → Face Tracking → Ready-to-post Reels/TikTok/Shorts
 
-Aplikasi ini punya **dua antarmuka** yang berbagi satu pipeline:
+![ClipSAI Demo](docs/demo.gif)
 
-- **Frontend modern (Jalur B)** — Next.js + FastAPI, alur upload → proses → hasil → editor.
-- **Gradio lama** — antarmuka satu halaman sebagai cadangan, tetap utuh.
+---
 
-## Fitur
+## ✨ Fitur Utama
 
-- Sumber video dari **file upload** atau **URL** (YouTube via `yt-dlp`).
-- Transkripsi **Whisper lokal** (GPU/CPU) — tanpa cloud, pilih bahasa ID/EN/AR.
-- AI memilih segmen terbaik sesuai **tipe konten** dan **durasi target**.
-- **Face tracking YOLOv8** + crop dinamis ke rasio vertikal (default 9:16).
-- Galeri hasil: skor, alasan, caption; **editor** untuk trim & render ulang per klip.
-- **Project tersimpan** — metadata per job (`meta.json`), tahan restart server.
+| Fitur | Deskripsi |
+|-------|-----------|
+| 🎯 **Auto Clip** | Whisper STT + LLM (Groq/Ollama) cari momen viral otomatis |
+| 👁️ **Face Tracking** | YOLOv8-face + auto-reframe ke 9:16 (Reels/TikTok) / 16:9 (YouTube) |
+| 🎙️ **Multi-Content** | Preset: Podcast, Dakwah, Review, Edukasi, Motivasi, Lainnya |
+| ⚡ **GPU Accelerated** | CUDA (Whisper, YOLO) + NVENC (FFmpeg encode 3-5× lebih cepat) |
+| 🌐 **Modern UI** | Next.js + Tailwind + TypeScript — dark mode, drag-drop, SSE progress |
+| 🔧 **Editor Built-in** | Trim, recut, edit caption/title sebelum download |
 
-## Stack
+---
 
-| Bagian    | Teknologi |
-|-----------|-----------|
-| Frontend  | Next.js 14, React 18, TypeScript, Tailwind CSS |
-| Backend   | FastAPI + Uvicorn (wrapper), Gradio (legacy) |
-| Pipeline  | faster-whisper, Ultralytics YOLOv8-face, ffmpeg, yt-dlp |
-| LLM       | Ollama (lokal) atau Groq (cloud) — sesuai `config.yaml` |
+## 🚀 Quick Start (Windows) — **Satu Klik**
 
-## Mulai cepat
+### Opsi 1: PowerShell Launcher (Rekomendasi)
+```powershell
+# Klik kanan start.ps1 → "Run with PowerShell"
+# ATAU dari terminal:
+.\start.ps1
+```
+Script ini otomatis:
+- ✅ Cek Python, Node.js, GPU
+- ✅ Install dependensi (`pip` + `npm`)
+- ✅ Jalankan Backend (port 8000) + Frontend (port 3000)
+- ✅ Buka browser ke `http://localhost:3000`
 
-Butuh Python 3.10+ dan Node.js 18+.
+### Opsi 2: Manual (Dua Terminal)
 
+**Terminal 1 — Backend:**
 ```bash
-# 1) Dependensi Python — dari root project, SATU langkah:
+# Dari root project
 pip install -r requirements.txt -r backend/requirements.txt
-
-# 2) Konfigurasi — salin contoh lalu isi seperlunya:
-cp .env.example .env          # isi GROQ_API_KEY bila memakai Groq
-#   config.yaml sudah ada di root; sunting bila perlu
-
-# 3) Backend API — dari root project:
 uvicorn backend.api:api --reload --port 8000
+```
 
-# 4) Frontend — terminal terpisah:
+**Terminal 2 — Frontend:**
+```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-Buka **http://localhost:3000**. Cek backend hidup: **http://localhost:8000/options**.
+Lalu buka: **http://localhost:3000**
 
-Gradio lama (opsional), dari root project: `python backend/app.py`.
+---
 
-> Panduan rinci + troubleshooting ada di **[README_devB.md](README_devB.md)**.
-> Arsitektur & peta kode ada di **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
-> Posisi kerja terkini & langkah berikut ada di **[docs/STATUS.md](docs/STATUS.md)**.
+## 📋 Prasyarat Sistem
 
-## Struktur singkat
+| Komponen | Minimum | Recommended |
+|----------|---------|-------------|
+| **OS** | Windows 10/11 | Windows 11 |
+| **Python** | 3.10+ | 3.11/3.12 |
+| **Node.js** | 18+ | 20 LTS |
+| **RAM** | 16 GB | 32 GB+ |
+| **GPU** | — | NVIDIA RTX 3060+ (8 GB VRAM) |
+| **CUDA** | — | 12.1+ (driver 530+) |
+| **Disk** | 10 GB free | SSD NVMe 50 GB+ |
+
+> **Tanpa GPU** tetap jalan (CPU mode), tapi 5-10× lebih lambat. Whisper `medium` butuh ~6 GB VRAM, YOLOv8n-face butuh ~1 GB VRAM.
+
+---
+
+## ⚙️ Konfigurasi
+
+Semua config di **root project**:
+
+```yaml
+# config.yaml — salin dari config.yaml.example
+stt_backend: "whisper"        # whisper | groq
+whisper_device: "cuda"        # cuda | cpu
+whisper_compute_type: "float16"
+whisper_model: "medium"
+
+llm_backend: "groq"           # groq | ollama
+groq_model: "openai/gpt-oss-120b"
+ollama_model: "qwen2.5:14b"
+
+encoder_prefer_nvenc: true    # auto NVENC kalau GPU NVIDIA
+max_concurrent_jobs: 1        # slot GPU (1 aman untuk 8 GB VRAM)
+```
+
+```bash
+# .env — salin dari .env.example
+GROQ_API_KEY=gsk_xxxxxxxxxxxxx        # wajib kalau llm_backend: groq
+OLLAMA_HOST=http://localhost:11434    # wajib kalau llm_backend: ollama
+```
+
+---
+
+## 🎬 Cara Pakai
+
+1. **Buka http://localhost:3000**
+2. **Upload** video file atau paste **YouTube URL**
+3. **Pilih preset:**
+   - **Content Type:** Podcast / Dakwah / Review / Edukasi / Motivasi / Lainnya
+   - **Durasi:** 30-60s / 60-90s / 90-120s / Custom
+   - **Aspect:** 9:16 (Reels/TikTok) / 16:9 (YouTube) / 1:1 (Feed)
+   - **Speaker:** Single (auto-reframe) / Split (multi-speaker) / Auto
+4. **Klik "Proses"** → tunggu progress bar (STT → Analisis → Potong → Tracking)
+5. **Hasil:** Gallery klip siap pakai — play, download, copy caption, edit trim
+6. **Project tersimpan otomatis** → buka halaman "Projects" untuk kelola
+
+---
+
+## 🛠️ Troubleshooting
+
+| Error | Solusi |
+|-------|--------|
+| `WinError 32` / file locked | Sudah diperbaiki (retry loop di `active_speaker.py`) |
+| `yt-dlp: Failed to decrypt DPAPI` | YouTube butuh login. Gunakan `--cookies-from-browser chrome` di config atau upload file manual |
+| `CUDA out of memory` | Turunkan `max_parallel_chunks: 1` di config.yaml, atau pakai `whisper_model: "small"` |
+| `ModuleNotFoundError: fastapi/uvicorn` | Jalankan `pip install -r requirements.txt -r backend/requirements.txt` dari **root** |
+| `config.yaml tidak ditemukan` | Pastikan file ada di root project (bukan di `backend/`) |
+| Port 8000/3000 busy | Ganti port di `start.ps1` atau manual: `uvicorn ... --port 8001` + set `NEXT_PUBLIC_API_BASE=http://localhost:8001` |
+| Ollama timeout | Tambah `ollama_timeout_seconds: 600` di config.yaml (default sudah 600s) |
+
+---
+
+## 📁 Struktur Project
 
 ```
 ClipSAI/
-├─ config.yaml            # konfigurasi utama (STT, LLM, render, ffmpeg)
-├─ .env                   # kunci API (tidak di-commit)
-├─ requirements.txt       # dependensi pipeline berat (torch, whisper, YOLO…)
-├─ output_clips/          # hasil render, cache transkrip, upload sementara
-├─ backend/               # pipeline + API
-└─ frontend/              # aplikasi Next.js
+├─ start.ps1                 # 🎯 LAUNCHER WINDOWS (klik 2× jalan)
+├─ config.yaml               # Konfigurasi pipeline (WAJIB di root)
+├─ .env                      # API keys (WAJIB di root)
+├─ requirements.txt          # Python deps (root + backend)
+├─ README.md                 # File ini
+├─ output_clips/             # Hasil render (auto-created)
+├─ clipsai.log               # Log runtime (auto-created)
+├─ backend/
+│  ├─ api.py                 # FastAPI server (SSE, jobs, recut)
+│  ├─ app.py                 # Pipeline core (process_clip_pipeline)
+│  ├─ active_speaker.py      # YOLOv8 face tracking + crop
+│  ├─ yolov8n-face.pt        # Model face detection
+│  └─ requirements.txt       # Extra deps (fastapi, uvicorn, etc)
+├─ frontend/                 # Next.js App Router + Tailwind
+│  ├─ app/                   # Pages: /, /process, /results, /projects
+│  ├─ components/            # UI components
+│  ├─ lib/api.ts             # API client (SSE, fetch)
+│  └─ package.json
+└─ docs/
+   ├─ ARCHITECTURE.md        # Arsitektur detail
+   └─ STATUS.md              # Progress lintas sesi
 ```
 
-## Catatan
+---
 
-- Dependensi berat (`torch`, `ultralytics`, `faster-whisper`) berukuran besar;
-  instalasi pertama bisa lama. Pengguna GPU sebaiknya memakai build **CUDA torch**.
-- `config.yaml`, `.env`, dan `output_clips/` selalu berada di **root project**,
-  bukan di dalam `backend/`.
-- `yolov8n-face.pt` wajib ada di `backend/` (model deteksi wajah).
+## 🔧 Verifikasi Build (Sebelum Commit/PR)
+
+```bash
+# Python syntax check
+python -c "import ast; [ast.parse(open(f,encoding='utf-8').read()) for f in ['backend/app.py','backend/api.py','backend/active_speaker.py']]"
+
+# TypeScript check
+cd frontend && npx tsc --noEmit
+```
+
+---
+
+## 📄 Lisensi
+
+MIT License — bebas gunakan, modifikasi, distribusi.
+
+---
+
+## 🤝 Kontribusi
+
+1. Fork repo
+2. Buat branch: `git checkout -b fitur/awesome-fitur`
+3. Commit: `git commit -m "Add awesome fitur"`
+4. Push: `git push origin fitur/awesome-fitur`
+5. Open Pull Request
+
+---
+
+## 🙏 Acknowledgments
+
+- **Whisper** (OpenAI) — STT lokal
+- **YOLOv8** (Ultralytics) — Face detection
+- **faster-whisper** (SYSTRAN) — Whisper CTranslate2
+- **Groq** / **Ollama** — LLM inference
+- **FFmpeg** + **NVENC** — Video encoding
+- **Next.js** + **Tailwind** + **FastAPI** — Stack modern
+
+---
+
+> **Butuh bantuan?** Buka [Issues](https://github.com/syech/ClipSAI/issues) atau cek `docs/STATUS.md` untuk progres development terkini.
