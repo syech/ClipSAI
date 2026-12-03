@@ -4,7 +4,7 @@
 > kita berhenti* tanpa user mengulang konteks. Perbarui bagian "Posisi terkini"
 > dan "Langkah berikut" di akhir setiap sesi kerja.
 
-Terakhir diperbarui: **2026-12-03**
+Terakhir diperbarui: **2026-12-04**
 
 ## Posisi terkini (yang sudah selesai & terverifikasi)
 
@@ -98,6 +98,16 @@ Tahap yang **sudah selesai**:
   ```
   Sisa peringatan pip (bukan blocker): `selenium` minta `typing_extensions~=4.14`,
   terpasang 4.16.
+
+- [x] **Perbaikan race condition Windows (WinError 32)** (2026-12-04):
+  ffmpeg `subprocess.run()` kembali sebelum OS melepas file handle.
+  `raw_clip_X.mp4` terkunci saat `cv2.VideoCapture` dibuka.
+  Solusi: retry loop (10×, 0.2s) di `track_and_crop()`, `_track_and_split()`,
+  `count_speakers()` di `backend/active_speaker.py` sebelum proses face tracking.
+
+- [x] **Fix bug `cap` not defined** (2026-12-04): `_track_and_crop()` mencoba
+  `cap.read()` tanpa definisi `cap` (caller hanya buka untuk metadata).
+  Tambah `cap = cv2.VideoCapture(input_video)` di dalam fungsi tersebut.
 
 - **Isu terbuka (bukan blocker):** yt-dlp gagal download dari YouTube
   (`Failed to decrypt with DPAPI`, perlu cookies Edge / update yt-dlp; lihat

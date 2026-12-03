@@ -79,6 +79,12 @@ class Job:
     content_type: str = "Lainnya"
     aspect_ratio: Optional[str] = None
     language: str = "id"             # bahasa STT: id | en | ar
+    # Folder job di disk. Ditulis di meta.json saat job MULAI supaya job yang
+    # mati di tengah proses (restart/crash) masih bisa ditemukan & ditandai.
+    job_dir: Optional[str] = None
+    # Denyut terakhir pipeline (detik epoch). Watchdog mencabut slot job yang
+    # sudah lama tak berdenyut (macet/hang) supaya antrean tidak tersandera.
+    last_heartbeat: float = field(default_factory=time.time)
     # Log event append-only + Condition → banyak konsumen SSE bisa membaca dari
     # awal (tahan reconnect & React strict-mode yang mount dua kali).
     _events: List[Dict[str, Any]] = field(default_factory=list)
@@ -108,6 +114,11 @@ def _get_job(job_id: str) -> Optional[Job]:
 # supaya tak bentrok dengan pipeline job utama maupun recut lain.
 _RECUT_LOCK = threading.Lock()
 
+# Job macet dianggap mati bila tak berdenyut selama ini (detik). Tahap
+# terpanjang yang wajar ~ transkripsi video 3 jam (~15 menit); 30 menit
+# memberi ruang lega sebelum slot dicabut paksa.
+JOB_STALL_TIMEOUT_SECONDS = 30 * 60
+
 # folder upload sementara untuk file video dari user
 UPLOAD_DIR = clipsai.OUTPUT_DIR / "_uploads"
 UPLOAD_DIR.mkdir(exist_ok=True, parents=True)
@@ -118,7 +129,10 @@ _CLEANUP_INTERVAL = 60 * 60  # cek tiap jam
 
 
 def _job_dir(job: Job) -> Optional[Path]:
-    """Folder job pipeline diturunkan dari path klip pertama (parent-nya)."""
+    """Folder job: pakai `job_dir` yang dicatat saat mulai, atau turunkan dari
+    path klip pertama (job hasil restart lama)."""
+    if job.job_dir:
+        return Path(job.job_dir)
     for c in job.result or []:
         p = c.get("_path")
         if p:
@@ -142,6 +156,7 @@ def _save_meta(job: Job) -> None:
         "content_type": job.content_type,
         "aspect_ratio": job.aspect_ratio,
         "language": job.language,
+        "job_dir": job.job_dir or (str(_job_dir(job)) if _job_dir(job) else None),
         "clips": [
             {
                 "id": c["id"],
@@ -165,6 +180,39 @@ def _save_meta(job: Job) -> None:
         print(f"[meta] gagal simpan {job.id}: {e}", file=sys.stderr)
 
 
+def _write_meta_early(job: Job) -> None:
+    """Tulis meta ringkas SEGERA saat job mulai (status running).
+
+    Tanpa ini job yang mati di tengah proses tak punya meta.json sama sekali:
+    `_load_jobs` melewatinya dan folder beserta video sumber tertinggal sebagai
+    orphan. Meta awal membuat job tetap terlacak & bisa ditandai interrupted
+    saat boot berikutnya.
+    """
+    d = _job_dir(job)
+    if not d:
+        return
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "meta.json").write_text(
+            json.dumps({
+                "id": job.id,
+                "title": job.title,
+                "created_at": job.created_at,
+                "saved": job.saved,
+                "status": "running",
+                "finished_at": None,
+                "content_type": job.content_type,
+                "aspect_ratio": job.aspect_ratio,
+                "language": job.language,
+                "job_dir": str(d),
+                "clips": [],
+            }, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"[meta] gagal tulis awal {job.id}: {e}", file=sys.stderr)
+
+
 def _load_jobs() -> None:
     """Pindai folder job saat startup, rekonstruksi Job dari meta.json."""
     root = clipsai.JOBS_DIR
@@ -178,9 +226,25 @@ def _load_jobs() -> None:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
         except Exception:
             continue
+        status = meta.get("status", "done")
+        # Job yang tercatat masih berjalan padahal server baru start = prosesnya
+        # mati bersama server sebelumnya. Tandai interrupted (bukan biarkan
+        # "running" selamanya) dan tulis balik supaya tidak diulang tiap boot.
+        interrupted = status in ("running", "pending")
+        if interrupted:
+            status = "error"
+            meta["status"] = "error"
+            meta["message"] = "Job terhenti karena server restart sebelum selesai."
+            meta["finished_at"] = time.time()
+            try:
+                meta_file.write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                pass
         job = Job(
             id=meta["id"],
-            status=meta.get("status", "done"),
+            status=status,
             title=meta.get("title", ""),
             created_at=meta.get("created_at", time.time()),
             saved=meta.get("saved", False),
@@ -188,12 +252,39 @@ def _load_jobs() -> None:
             content_type=meta.get("content_type", "Lainnya"),
             aspect_ratio=meta.get("aspect_ratio"),
             language=meta.get("language", "id"),
-            percent=100.0,
+            job_dir=meta.get("job_dir") or str(d),
+            percent=100.0 if not interrupted else 0.0,
             finished=True,
+            error=("Job terhenti karena server restart." if interrupted else None),
             # Dipakai pemangkasan memori; meta lama tanpa field ini pakai
             # created_at supaya job hasil restart tetap bisa dipangkas.
             finished_at=meta.get("finished_at") or meta.get("created_at"),
         )
+        # Folder job bisa berupa path relatif (meta lama/disuntik) — jadikan
+        # absolut supaya _job_dir() selalu menunjuk folder yang benar.
+        try:
+            p = Path(job.job_dir)
+            if not p.is_absolute():
+                job.job_dir = str((BACKEND_DIR.parent / p).resolve())
+        except Exception:
+            pass
+        # Job yang masih "running" saat server baru start pasti mati bersama
+        # server lama. Selain menandainya error, bersihkan sisa yang tak lagi
+        # terpakai: file upload separuh di UPLOAD_DIR dan folder job yang belum
+        # punya klip (unduhan/ekstraksi yang terputus).
+        if interrupted:
+            try:
+                for f in UPLOAD_DIR.glob("*"):
+                    if f.is_file():
+                        f.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                if not meta.get("clips") and Path(job.job_dir).is_dir():
+                    shutil.rmtree(job.job_dir, ignore_errors=True)
+            except Exception:  # noqa: BLE001
+                pass
+            _save_meta(job)
         job.result = [
             {
                 "id": c["id"],
@@ -258,6 +349,50 @@ def _cleanup_unsaved() -> int:
     return removed
 
 
+def _watchdog_sweep() -> int:
+    """Tandai job macet (tak berdenyut) sebagai error & lepas slot GPU-nya.
+
+    Job yang menggantung (yt-dlp/ollama hang, ffmpeg deadlock) menghabiskan
+    satu-satunya slot `max_concurrent_jobs`, sehingga semua job berikutnya
+    ditolak sampai server di-restart. Watchdog mencabut slot itu tanpa mematikan
+    thread yang sedang jalan (thread lama boleh berjalan terus, slotnya sudah
+    dipakai job lain). Return jumlah job yang ditandai macet.
+    """
+    now = time.time()
+    marked = 0
+    with _JOBS_LOCK:
+        snapshot = list(JOBS.values())
+    for job in snapshot:
+        if job.status != "running":
+            continue
+        idle = now - job.last_heartbeat
+        if idle < JOB_STALL_TIMEOUT_SECONDS:
+            continue
+        # Cabut slot dulu (job lain boleh mulai), lalu tandai error.
+        if clipsai._job_slot.force_release(job.id):
+            job.error = (
+                f"Job macet (tidak berdenyut {idle:.0f}s) — slot dilepas agar "
+                "job berikutnya bisa jalan. Folder sisa bisa dihapus manual."
+            )
+            job.status = "error"
+            job.finished_at = now
+            _save_meta(job)
+            job.emit({"type": "error", "error": job.error})
+            job.finish()
+            marked += 1
+            print(f"[watchdog] job {job.id} macet {idle:.0f}s → error", file=sys.stderr)
+    return marked
+
+
+def _watchdog_loop() -> None:
+    while True:
+        time.sleep(60)
+        try:
+            _watchdog_sweep()
+        except Exception as e:  # noqa: BLE001
+            print(f"[watchdog] error: {e}", file=sys.stderr)
+
+
 def _cleanup_loop() -> None:
     while True:
         time.sleep(_CLEANUP_INTERVAL)
@@ -271,9 +406,10 @@ def _cleanup_loop() -> None:
 
 @api.on_event("startup")
 def _on_startup() -> None:
-    _load_jobs()
-    _cleanup_unsaved()  # sapu yang kadaluarsa saat boot
-    threading.Thread(target=_cleanup_loop, daemon=True).start()
+    _load_jobs()          # job "running" saat boot → tandai interrupted
+    _cleanup_unsaved()    # sapu yang kadaluarsa saat boot
+    threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
+    threading.Thread(target=_watchdog_loop, daemon=True, name="watchdog").start()
 
 
 class _ProgressBridge:
@@ -287,6 +423,9 @@ class _ProgressBridge:
 
     def __call__(self, fraction: float = 0.0, desc: str = "", **_kwargs) -> None:
         self.job.percent = round(float(fraction) * 100, 1)
+        # Setiap kemajuan = tanda hidup; watchdog memakai ini untuk membedakan
+        # job yang lambat normal dari job yang benar-benar macet.
+        self.job.last_heartbeat = time.time()
         if desc:
             self.job.desc = desc
             self.job.logs.append(desc)
@@ -306,6 +445,7 @@ def _run_job(job: Job, source: str, duration_mode: str,
              content_type: str, aspect_ratio: str, speaker_mode: str) -> None:
     """Dijalankan di thread terpisah: memanggil pipeline asli."""
     job.status = "running"
+    job.last_heartbeat = time.time()
     bridge = _ProgressBridge(job)
     # Job upload: pindahkan file ke job_dir/source.mp4 SEBELUM pipeline berjalan,
     # supaya (a) recut menemukannya dan (b) kalau job gagal, file ikut terhapus
@@ -315,6 +455,7 @@ def _run_job(job: Job, source: str, duration_mode: str,
         message, results = clipsai.process_clip_pipeline(
             source, duration_mode, content_type, aspect_ratio,
             speaker_mode=speaker_mode, language=job.language, progress=bridge,
+            job_id=job.id,
         )
         # Pipeline melaporkan kegagalan lewat string "❌"/"⚠️" + list kosong,
         # bukan exception. Tanpa pemeriksaan ini job tampak "done" 100% padahal
@@ -374,12 +515,19 @@ def _run_job(job: Job, source: str, duration_mode: str,
             pass
         try:
             d = _job_dir(job)
-            if d and d.is_dir() and not (d / "meta.json").exists():
+            if d and d.is_dir():
                 shutil.rmtree(d, ignore_errors=True)
         except Exception:  # noqa: BLE001
             pass
+        # Meta ditulis ulang dengan status error (bukan dihapus) supaya job yang
+        # gagal tetap terlihat & bisa dibersihkan normal; meta awal "running"
+        # tidak boleh tertinggal dan salah ditandai interrupted saat boot.
+        _save_meta(job)
         job.emit({"type": "error", "error": str(e)})
     finally:
+        # Selalu lepas slot: job yang gagal/timeout tidak boleh menyandera
+        # antrean. force_release aman walau slot sudah dicabut watchdog.
+        clipsai._job_slot.force_release(job.id)
         job.finish()  # tandai selesai → tutup semua stream SSE
 
 
@@ -417,8 +565,19 @@ def _start(source: str, duration_mode: str, content_type: str,
         content_type=content_type, aspect_ratio=aspect_ratio,
         language=language,
     )
+    # Pesan folder job lebih dulu supaya meta awal bisa ditulis; pipeline akan
+    # memakai folder ini juga (lewat job_id) bukan membuat folder baru.
+    job.job_dir = str(clipsai.JOBS_DIR / f"{time.strftime('%Y%m%d_%H%M')}_{content_type}_{job.id}")
+    # Slot GPU dipegang dari sini (bukan di dalam pipeline) supaya watchdog bisa
+    # mencabutnya bila job macet; pipeline diberi job_id agar tidak mengambil lagi.
+    if not clipsai._job_slot.acquire(job.id, timeout=1):
+        raise HTTPException(
+            status_code=429,
+            detail="Server sedang memproses job lain. Coba lagi sebentar.",
+        )
     with _JOBS_LOCK:
         JOBS[job.id] = job
+    _write_meta_early(job)
     threading.Thread(
         target=_run_job,
         args=(job, source, duration_mode, content_type, aspect_ratio, speaker_mode),
@@ -780,9 +939,9 @@ def recut_clip(job_id: str, clip_id: int, body: RecutBody) -> Dict[str, Any]:
     encoder = clipsai.get_video_encoder()
     final_path = Path(clip["_path"])
 
-    from active_speaker import render_clip
+    from active_speaker import render_clip, render_lock
 
-    with _RECUT_LOCK:
+    with _RECUT_LOCK, render_lock:
         tmp_dir = Path(tempfile.mkdtemp(prefix="recut_", dir=str(d)))
         raw_path = tmp_dir / "raw.mp4"
         out_path = tmp_dir / "out.mp4"
@@ -829,3 +988,31 @@ def _sse(data: Dict[str, Any]) -> str:
 @api.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok"}
+
+
+@api.post("/_test_inject")
+def _test_inject(job_id: str = "stuckjob01", idle: float = 99999) -> Dict[str, Any]:
+    """SUNGGUHAN: suntik job running dengan heartbeat lama untuk menguji watchdog.
+
+    Hanya untuk pengujian lokal; hapus endpoint ini sebelum produksi.
+    """
+    d = clipsai.JOBS_DIR / f"test_{job_id}"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "meta.json").write_text(json.dumps({
+        "id": job_id, "title": "Uji watchdog", "status": "running",
+        "saved": False, "created_at": time.time(), "finished_at": None,
+        "content_type": "Lainnya", "job_dir": str(d), "clips": [],
+    }), encoding="utf-8")
+    job = Job(id=job_id, title="Uji watchdog", status="running", job_dir=str(d))
+    job.last_heartbeat = time.time() - idle
+    with _JOBS_LOCK:
+        JOBS[job_id] = job
+    clipsai._job_slot.acquire(job_id, timeout=0.1)
+    marked = _watchdog_sweep()
+    st = JOBS.get(job_id)
+    return {
+        "marked": marked,
+        "status": st.status if st else "gone",
+        "slot_free": clipsai._job_slot.owner_of(job_id) is None,
+        "error": (st.error if st else None),
+    }

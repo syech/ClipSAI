@@ -2,6 +2,8 @@ import cv2
 import numpy as np
 import subprocess
 import os
+import threading
+import time
 import yaml
 from ultralytics import YOLO
 
@@ -29,6 +31,11 @@ if not os.path.exists(YOLO_MODEL_PATH):
 # Muat model ke GPU untuk pemrosesan instan, fallback ke CPU kalau CUDA bermasalah
 # (lebih baik lambat daripada seluruh app crash saat startup).
 model = YOLO(YOLO_MODEL_PATH)
+
+# Satu lock GPU untuk SEMUA render wajah (job utama & recut per klip).
+# Dulu recut (backend/api.py) memakai lock sendiri, jadi dua render berat bisa
+# jalan bersamaan di GPU 8 GB yang sama dan saling memperlambat / rebutan VRAM.
+render_lock = threading.Lock()
 try:
     model.to('cuda')
     DEVICE = 0
@@ -355,14 +362,37 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
         print(f"❌ Input video tidak ditemukan: {input_video}")
         return False
 
-    cap = cv2.VideoCapture(input_video)
-    width  = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps    = _get_reliable_fps(cap, input_video)
+    # Windows: ffmpeg bisa belum melepas file handle saat subprocess.run kembali.
+    # Retry buka VideoCapture beberapa kali dengan jeda singkat.
+    cap = None
+    for attempt in range(10):
+        cap = cv2.VideoCapture(input_video)
+        width  = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps    = _get_reliable_fps(cap, input_video)
+        if width > 0 and height > 0 and fps > 0:
+            break
+        cap.release()
+        time.sleep(0.2)
 
     if width == 0 or height == 0 or fps <= 0:
+        if cap:
+            cap.release()
+        print(f"❌ Gagal baca metadata video (mungkin file masih terkunci): {input_video}")
         return False
 
+    # Serialkan render wajah lintas job utama & recut (lock GPU bersama).
+    with render_lock:
+        return _track_and_crop(
+            input_video, output_video, face_interval, smoothing,
+            target_w, target_h, width, height, fps,
+        )
+
+
+def _track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
+                    smoothing: float = 0.03, target_w: int = 1080, target_h: int = 1920,
+                    width: int = 0, height: int = 0, fps: float = 0.0) -> bool:
+    """Inti kamera tunggal; pemanggil sudah memegang render_lock."""
     # Aspect ratio target (mis. 1080/1920 = 0.5625 untuk 9:16). Area crop di frame
     # sumber dihitung agar rasionya sama persis dengan dimensi output yang diminta.
     target_aspect = target_w / target_h
@@ -379,6 +409,9 @@ def track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
     command = _build_nvenc_command(input_video, output_video, target_w, target_h, fps)
 
     ffmpeg_process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    # Buka video untuk membaca frame
+    cap = cv2.VideoCapture(input_video)
 
     frame_count = 0
     has_locked = False  # True setelah wajah pertama kali terdeteksi & kamera "snap" ke sana
@@ -567,12 +600,34 @@ def track_and_split(input_video: str, output_video: str, face_interval: int = 4,
 
     max_panels = max(2, int(max_panels))
 
-    cap = cv2.VideoCapture(input_video)
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = _get_reliable_fps(cap, input_video)
-    if width == 0 or height == 0 or fps <= 0:
+    # Serialkan render wajah lintas job utama & recut (lock GPU bersama).
+    with render_lock:
+        return _track_and_split(
+            input_video, output_video, face_interval, smoothing,
+            target_w, target_h, max_panels,
+        )
+
+
+def _track_and_split(input_video: str, output_video: str, face_interval: int = 4,
+                     smoothing: float = 0.03, target_w: int = 1080, target_h: int = 1920,
+                     max_panels: int = 2) -> bool:
+    """Inti split-screen; pemanggil sudah memegang render_lock."""
+    # Windows: ffmpeg bisa belum melepas file handle saat subprocess.run kembali.
+    cap = None
+    for attempt in range(10):
+        cap = cv2.VideoCapture(input_video)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = _get_reliable_fps(cap, input_video)
+        if width > 0 and height > 0 and fps > 0:
+            break
         cap.release()
+        time.sleep(0.2)
+
+    if width == 0 or height == 0 or fps <= 0:
+        if cap:
+            cap.release()
+        print(f"❌ Gagal baca metadata video (mungkin file masih terkunci): {input_video}")
         return False
 
     # Geometri tiap panel (mendukung 2 split & grid 3-4 orang).
@@ -677,11 +732,20 @@ def count_speakers(input_video: str, sample_frames: int = 20, max_panels: int = 
     """
     if not os.path.exists(input_video):
         return 1
-    cap = cv2.VideoCapture(input_video)
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    if total <= 0 or width <= 0:
+    # Windows: ffmpeg bisa belum melepas file handle saat subprocess.run kembali.
+    cap = None
+    for attempt in range(10):
+        cap = cv2.VideoCapture(input_video)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        if total > 0 and width > 0:
+            break
         cap.release()
+        time.sleep(0.2)
+
+    if total <= 0 or width <= 0:
+        if cap:
+            cap.release()
         return 1
 
     min_side = width * SPLIT_MIN_FACE_FRACTION

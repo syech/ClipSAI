@@ -195,6 +195,9 @@ GROQ_MAX_WAIT = config['ai']['groq_rate_limit_max_wait_seconds']
 OLLAMA_MODEL = config['ai']['ollama_model']
 OLLAMA_RETRIES = config['ai']['ollama_retries']
 OLLAMA_RETRY_BASE = config['ai']['ollama_retry_base_seconds']
+# Batas waktu satu panggilan Ollama (detik). Model 14B di GPU 8 GB bisa lambat
+# sekali saat offload ke RAM; 600s cukup longgar tapi tetap memutus hang.
+OLLAMA_TIMEOUT = config['ai'].get('ollama_timeout_seconds', 600)
 MAX_PARALLEL_CHUNKS = config['ai']['max_parallel_chunks']
 
 # --- App Config ---
@@ -303,7 +306,64 @@ def estimate_num_clips(video_duration_seconds: Optional[float], min_dur: int, ma
 # 4. MODEL LOADING & UTILITIES
 # ==========================================
 _whisper_lock = threading.Lock()
-_job_semaphore = threading.Semaphore(MAX_CONCURRENT_JOBS)
+
+
+class _JobSlot:
+    """Slot pemrosesan GPU (default 1) yang tahu SIAPA pemegangnya.
+
+    Semaphore biasa tak bisa dicabut: kalau satu job macet (mis. yt-dlp/ollama
+    hang), slotnya hilang selamanya dan semua job berikutnya ditolak. Dengan
+    mencatat pemilik + waktu ambil, watchdog di api.py bisa mencabut slot milik
+    job yang sudah tak berdenyut tanpa menunggu server di-restart.
+    """
+
+    def __init__(self, limit: int):
+        self._sem = threading.Semaphore(max(1, int(limit)))
+        self._lock = threading.Lock()
+        self._owners: Dict[str, float] = {}
+
+    def acquire(self, owner: str, timeout: float = 1.0) -> bool:
+        if not self._sem.acquire(timeout=timeout):
+            return False
+        with self._lock:
+            self._owners[owner] = time.time()
+        return True
+
+    def release(self, owner: Optional[str] = None) -> bool:
+        """Lepas slot. `owner=None` = pemilik apa pun yang tertua (dipakai finally
+        pipeline yang tak tahu id-nya). Return False bila tak ada yang dilepas."""
+        with self._lock:
+            if owner is None:
+                if not self._owners:
+                    return False
+                owner = min(self._owners, key=self._owners.get)
+            if owner not in self._owners:
+                return False
+            self._owners.pop(owner, None)
+        self._sem.release()
+        return True
+
+    def force_release(self, owner: str) -> bool:
+        """Cabut slot dari pemilik tertentu (watchdog job macet)."""
+        with self._lock:
+            if owner not in self._owners:
+                return False
+            self._owners.pop(owner, None)
+        self._sem.release()
+        return True
+
+    def owner_of(self, owner: str) -> Optional[float]:
+        with self._lock:
+            return self._owners.get(owner)
+
+
+_job_slot = _JobSlot(MAX_CONCURRENT_JOBS)
+
+
+def release_job_slot(owner: str) -> bool:
+    """Dipakai api.py untuk mencabut slot job yang macet."""
+    return _job_slot.force_release(owner)
+
 
 whisper_model = None
 if STT_BACKEND == "whisper":
@@ -955,7 +1015,9 @@ class SmartChunkProcessor:
                 # ketat. Cap terlalu kecil bikin JSON terpotong (EOF while parsing).
                 # Beri headroom lega; kalibrasi hemat token hanya relevan utk cloud.
                 dynamic_predict = 1024 + (700 * num_clips)
-                response = ollama.chat(
+                # Timeout eksplisit: default ollama.chat = tanpa batas, jadi model
+                # yang macet/kehabisan memori bisa menggantung job selamanya.
+                response = ollama.Client(timeout=OLLAMA_TIMEOUT).chat(
                     model=OLLAMA_MODEL,
                     messages=[{'role': 'user', 'content': prompt}],
                     format=get_schema_with_min_items(num_clips),
@@ -1197,7 +1259,8 @@ threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
 def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: str,
                            aspect_ratio: str, speaker_mode: str = "single",
                            language: Optional[str] = None,
-                           progress=gr.Progress()) -> Tuple[str, List[Dict]]:
+                           progress=gr.Progress(),
+                           job_id: Optional[str] = None) -> Tuple[str, List[Dict]]:
     """Main pipeline: download → transcribe → analyze → cut → track → output.
 
     speaker_mode: "single" (kamera ikut active speaker), "split" (paksa split-
@@ -1222,14 +1285,20 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
     if stt_language not in ("id", "en", "ar"):
         stt_language = GROQ_LANGUAGE or "id"
 
-    # Acquire job semaphore
-    if not _job_semaphore.acquire(timeout=1):
+    # Acquire job semaphore. Job API sudah memegang slotnya lebih dulu (supaya
+    # job yang macet bisa dicabut watchdog), jadi kalau `job_id` diberikan
+    # slot tidak diambil lagi di sini.
+    slot_owner = None if job_id else f"pipeline-{uuid.uuid4().hex[:8]}"
+    if slot_owner is not None and not _job_slot.acquire(slot_owner, timeout=1):
         return f"⏳ Server sedang memproses job lain. Coba lagi sebentar.", []
 
-    job_id = uuid.uuid4().hex[:8]
-    job_name = f"{time.strftime('%Y%m%d_%H%M')}_{content_type}_{job_id}"
+    # Nama folder pakai id internal; log sebaiknya pakai job_id API (dari
+    # pemanggil) supaya bisa dikorelasikan dengan job di UI/API.
+    folder_id = uuid.uuid4().hex[:8]
+    job_name = f"{time.strftime('%Y%m%d_%H%M')}_{content_type}_{folder_id}"
     job_dir = JOBS_DIR / job_name
     job_dir.mkdir(parents=True, exist_ok=True)
+    job_id = job_id or folder_id
     logger.info(f"=== JOB {job_id} START ({content_type}, {duration_mode}, {aspect_ratio}) ===")
 
     try:
@@ -1252,6 +1321,10 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 'no_warnings': True,
                 'no_playlist': True,
                 'concurrent_fragment_downloads': 4,
+                # Batas waktu jaringan: tanpa ini yt-dlp bisa menggantung
+                # selamanya pada koneksi putus di tengah unduhan.
+                'socket_timeout': 30,
+                'retries': 3,
             }
             # YouTube makin agresif memblokir unduhan "polos" (HTTP 403 / bot-check).
             # Coba berurutan, berhenti di percobaan pertama yang berhasil:
@@ -1536,7 +1609,8 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         # (_cleanup_old_jobs / backend _cleanup_unsaved) yang akan menghapusnya
         # bersama seluruh folder job. File upload sementara di luar job_dir tidak
         # kita sentuh di sini (dikelola pemanggil).
-        _job_semaphore.release()
+        if slot_owner is not None:
+            _job_slot.release(slot_owner)
         logger.info(f"=== JOB {job_id} END ===")
 
 

@@ -46,6 +46,8 @@ ai:
   ollama_model: "qwen2.5:14b"
   ollama_retries: 3
   ollama_retry_base_seconds: 2
+  ollama_timeout_seconds: 600        # Batas waktu satu panggilan Ollama; tanpa ini
+                                     # model macet bisa menggantung job selamanya.
 
   # Chunk analysis
   max_parallel_chunks: 2             # Paralel analisis chunk (sesuaikan dengan TPM)
