@@ -74,6 +74,7 @@ class Job:
     title: str = ""
     created_at: float = field(default_factory=time.time)
     saved: bool = False              # project yang belum disave dihapus otomatis >24 jam
+    finished_at: Optional[float] = None  # kapan job selesai (done/error), untuk batasi memori
     # Setelan render job — diperlukan untuk recut/re-layout per klip.
     content_type: str = "Lainnya"
     aspect_ratio: Optional[str] = None
@@ -96,6 +97,12 @@ class Job:
 
 JOBS: Dict[str, Job] = {}
 _JOBS_LOCK = threading.Lock()
+
+
+def _get_job(job_id: str) -> Optional[Job]:
+    """Ambil job dari store dengan kunci supaya konsisten dengan cleanup."""
+    with _JOBS_LOCK:
+        return JOBS.get(job_id)
 
 # Recut (render ulang satu klip) berat di GPU — serialkan dgn satu lock global
 # supaya tak bentrok dengan pipeline job utama maupun recut lain.
@@ -203,23 +210,41 @@ def _load_jobs() -> None:
 
 
 def _cleanup_unsaved() -> int:
-    """Hapus folder job yang belum disave & lebih tua dari TTL. Return jumlah."""
+    """
+    Kebersihan job:
+      - Belum disave & melewati TTL → hapus folder dari disk DAN buang dari JOBS.
+      - Sudah selesai (done/error) & finished_at melewati TTL → buang dari JOBS
+        (memori) TAPI biarkan file on-disk utuh (project yang disave tetap bisa
+        diakses; folder belum disave yang masih dalam TTL tidak disentuh).
+    Return jumlah entri yang dibuang dari JOBS.
+    """
     now = time.time()
     removed = 0
-    for job in list(JOBS.values()):
-        if job.saved or job.status == "running":
-            continue
-        if now - job.created_at < UNSAVED_TTL_SECONDS:
-            continue
-        d = _job_dir(job)
-        try:
-            if d and d.is_dir():
-                shutil.rmtree(d, ignore_errors=True)
+    with _JOBS_LOCK:
+        snapshot = list(JOBS.values())
+    for job in snapshot:
+        # --- project belum disave yang kadaluarsa: buang dari disk + memori ---
+        if (not job.saved and job.status != "running"
+                and now - job.created_at >= UNSAVED_TTL_SECONDS):
+            d = _job_dir(job)
+            try:
+                if d and d.is_dir():
+                    shutil.rmtree(d, ignore_errors=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[cleanup] gagal hapus disk {job.id}: {e}", file=sys.stderr)
             with _JOBS_LOCK:
                 JOBS.pop(job.id, None)
             removed += 1
-        except Exception as e:  # noqa: BLE001
-            print(f"[cleanup] gagal hapus {job.id}: {e}", file=sys.stderr)
+            continue
+
+        # --- job selesai yang lama: buang dari memori, biarkan file on-disk ---
+        if (job.status in ("done", "error") and job.finished_at is not None
+                and now - job.finished_at >= UNSAVED_TTL_SECONDS):
+            with _JOBS_LOCK:
+                JOBS.pop(job.id, None)
+            removed += 1
+            continue
+
     return removed
 
 
@@ -320,11 +345,13 @@ def _run_job(job: Job, source: str, duration_mode: str,
         job.message = message
         job.status = "done"
         job.percent = 100.0
+        job.finished_at = time.time()
         _save_meta(job)  # persist ke disk supaya bertahan lewat restart
         job.emit({"type": "done", "message": message, "count": len(serialized)})
     except Exception as e:  # noqa: BLE001
         job.error = str(e)
         job.status = "error"
+        job.finished_at = time.time()
         # Bersihkan sisa job yang gagal: file upload di UPLOAD_DIR dan folder job
         # (unduhan parsial / source.mp4 setengah jadi). Tanpa ini keduanya
         # menumpuk dan tak pernah tersentuh cleanup (cleanup hanya memindai
@@ -428,7 +455,7 @@ async def create_job(
 
 @api.get("/jobs/{job_id}")
 def job_status(job_id: str) -> Dict[str, Any]:
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
     return {
@@ -444,13 +471,16 @@ def job_status(job_id: str) -> Dict[str, Any]:
 @api.get("/jobs/{job_id}/stream")
 def job_stream(job_id: str) -> StreamingResponse:
     """Server-Sent Events: progress real-time untuk halaman Process."""
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
 
     def event_gen():
         # snapshot awal (agar klien yang baru connect langsung dapat progress terkini)
-        yield _sse({"type": "progress", "percent": job.percent, "desc": job.desc})
+        with job._cond:
+            p0 = job.percent
+            d0 = job.desc
+        yield _sse({"type": "progress", "percent": p0, "desc": d0})
         cursor = 0
         while True:
             with job._cond:
@@ -482,7 +512,7 @@ def job_stream(job_id: str) -> StreamingResponse:
 
 @api.get("/jobs/{job_id}/result")
 def job_result(job_id: str) -> Dict[str, Any]:
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
     if job.status == "error":
@@ -519,7 +549,7 @@ class ClipPatch(BaseModel):
 @api.patch("/jobs/{job_id}/clips/{clip_id}")
 def patch_clip(job_id: str, clip_id: int, body: ClipPatch) -> Dict[str, Any]:
     """Edit metadata satu klip (title/caption). Tidak render ulang video."""
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job or not job.result:
         raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
     match = next((c for c in job.result if c.get("id") == clip_id), None)
@@ -541,8 +571,10 @@ class ProjectPatch(BaseModel):
 @api.get("/projects")
 def list_projects() -> Dict[str, Any]:
     """Daftar semua project (job selesai) untuk halaman Project."""
+    with _JOBS_LOCK:
+        snapshot = list(JOBS.values())
     items = []
-    for job in JOBS.values():
+    for job in snapshot:
         if job.status != "done":
             continue
         items.append({
@@ -560,7 +592,7 @@ def list_projects() -> Dict[str, Any]:
 @api.patch("/jobs/{job_id}")
 def patch_project(job_id: str, body: ProjectPatch) -> Dict[str, Any]:
     """Rename project dan/atau tandai tersimpan (batal auto-hapus)."""
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Project tidak ditemukan.")
     if body.title is not None:
@@ -585,7 +617,7 @@ def serve_clip(job_id: str, clip_id: int) -> FileResponse:
     di seluruh folder) — nama file klip tidak unik antar-job, jadi pencarian
     global bisa keliru mengembalikan klip job lain.
     """
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job or not job.result:
         raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
     match = next((c for c in job.result if c.get("id") == clip_id), None)
@@ -611,7 +643,7 @@ def trim_clip(job_id: str, clip_id: int, body: TrimBody) -> Dict[str, Any]:
     source.mp4, layout tak berubah). Metadata waktu (relatif sumber) ikut digeser
     supaya re-render layout via /recut tetap konsisten dengan rentang baru.
     """
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job or not job.result:
         raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
     clip = next((c for c in job.result if c.get("id") == clip_id), None)
@@ -627,6 +659,11 @@ def trim_clip(job_id: str, clip_id: int, body: TrimBody) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Rentang trim tidak valid (0 ≤ start < end).")
 
     dur = clipsai.get_video_duration(str(clip_path))
+    if dur and start >= dur:
+        raise HTTPException(
+            status_code=400,
+            detail=f"start ({start:.1f}s) melebihi durasi klip ({dur:.1f}s).",
+        )
     if dur and end > dur + 0.5:
         raise HTTPException(
             status_code=400,
@@ -646,8 +683,13 @@ def trim_clip(job_id: str, clip_id: int, body: TrimBody) -> Dict[str, Any]:
                  "-c:a", "aac", str(out_path)],
                 capture_output=True, check=True, timeout=300,
             )
-            if not out_path.is_file():
+            if not out_path.is_file() or out_path.stat().st_size == 0:
                 raise HTTPException(status_code=500, detail="Trim gagal (output kosong).")
+            # Pastikan output benar-benar berisi video (ffmpeg bisa exit 0 tapi
+            # menulis file truncated/0-byte). Jangan timpa asli bila output rusak.
+            dur_out = clipsai.get_video_duration(str(out_path))
+            if dur_out is not None and dur_out <= 0:
+                raise HTTPException(status_code=500, detail="Trim gagal (output tidak valid).")
             shutil.move(str(out_path), str(clip_path))  # timpa → URL /video tetap valid
         except subprocess.CalledProcessError as e:
             stderr = (e.stderr or b"").decode("utf-8", "ignore")[-500:]
@@ -681,7 +723,7 @@ def recut_clip(job_id: str, clip_id: int, body: RecutBody) -> Dict[str, Any]:
     Butuh source.mp4 masih ada di folder job (hilang bila project sudah
     dibersihkan) → 409. Berat di GPU, jadi diserialkan lewat _RECUT_LOCK.
     """
-    job = JOBS.get(job_id)
+    job = _get_job(job_id)
     if not job or not job.result:
         raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
     clip = next((c for c in job.result if c.get("id") == clip_id), None)
@@ -748,8 +790,11 @@ def recut_clip(job_id: str, clip_id: int, body: RecutBody) -> Dict[str, Any]:
                 smoothing=profile["smoothing"],
                 target_w=target_w, target_h=target_h,
             )
-            if not ok or not out_path.is_file():
-                raise HTTPException(status_code=500, detail="Render ulang gagal.")
+            if not ok or not out_path.is_file() or out_path.stat().st_size == 0:
+                raise HTTPException(status_code=500, detail="Render ulang gagal (output kosong).")
+            dur_out = clipsai.get_video_duration(str(out_path))
+            if dur_out is not None and dur_out <= 0:
+                raise HTTPException(status_code=500, detail="Render ulang gagal (output tidak valid).")
             # Timpa file klip lama (nama sama supaya URL /video tetap valid).
             shutil.move(str(out_path), str(final_path))
         except subprocess.CalledProcessError as e:
