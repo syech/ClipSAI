@@ -21,17 +21,13 @@
 
 ## 🚀 Quick Start (Windows) — **Satu Klik**
 
-### Opsi 1: PowerShell Launcher (Rekomendasi)
-```powershell
-# Klik kanan start.ps1 → "Run with PowerShell"
-# ATAU dari terminal:
-.\start.ps1
-```
+### Opsi 1: Windows Launcher (`start.bat`)
+Cukup **double-klik** file **`start.bat`** di folder root project. 
 Script ini otomatis:
-- ✅ Cek Python, Node.js, GPU
-- ✅ Install dependensi (`pip` + `npm`)
-- ✅ Jalankan Backend (port 8000) + Frontend (port 3000)
-- ✅ Buka browser ke `http://localhost:3000`
+- ✅ Cek Python & Node.js
+- ✅ Install dependensi (`pip` + `npm`) jika diperlukan
+- ✅ Jalankan Backend (port 8000) & Frontend (port 3000)
+- ✅ Menu interaktif untuk memilih mode (full, backend saja, frontend saja)
 
 ### Opsi 2: Manual (Dua Terminal)
 
