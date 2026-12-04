@@ -202,9 +202,11 @@ def _save_meta(job: Job) -> None:
             for c in (job.result or [])
         ]
     try:
-        (d / "meta.json").write_text(
+        meta_path = d / "meta.json.tmp"
+        meta_path.write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        os.replace(meta_path, d / "meta.json")
     except Exception as e:  # noqa: BLE001
         print(f"[meta] gagal simpan {job.id}: {e}", file=sys.stderr)
 
@@ -464,6 +466,9 @@ def _cleanup_loop() -> None:
 def _on_startup() -> None:
     _load_jobs()          # job "running" saat boot → tandai interrupted
     _cleanup_unsaved()    # sapu yang kadaluarsa saat boot
+    # Reset semaphore yang mungkin terkunci pekerja mati tadi (crash/reload).
+    # Tanpa ini, slot tetap "dipakai" dan job baru gagal (429) selamanya.
+    clipsai._job_slot = clipsai._JobSlot(MAX_CONCURRENT_JOBS)
     threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
     threading.Thread(target=_watchdog_loop, daemon=True, name="watchdog").start()
 
@@ -1371,6 +1376,8 @@ def serve_trimmed_audio(job_id: str, filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
     
     file_path = d / "manual_trims" / filename
+    # Validasi: hanya izinkan filename tanpa path traversal
+    filename = Path(filename).name
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="File tidak ditemukan.")
     
@@ -1543,6 +1550,8 @@ def serve_generated_video(job_id: str, filename: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
     
     file_path = d / "generated_videos" / filename
+    # Validasi: hanya izinkan filename tanpa path traversal
+    filename = Path(filename).name
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="Video tidak ditemukan.")
     
