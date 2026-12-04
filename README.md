@@ -10,7 +10,7 @@
 |---------|-------------|
 | 🎬 **Video Clipper** | Whisper STT + LLM (Groq/Ollama) finds viral moments automatically, then cuts 9:16 / 16:9 clips |
 | 👁️ **Face Tracking** | YOLOv8-face auto-reframes speakers into 9:16 (Reels/TikTok) or 16:9 (YouTube) |
-| 🎙️ **Audio Mode** | Audio/YouTube in → **cleaned master audio** (noise removed, gaps & filler sounds "eee"/"aaa" cut) + full transcript with word timestamps + auto viral clips (30–60 s) + manual trim + on-demand video rendering |
+| 🎙️ **Audio Mode** | Audio/YouTube in → **cleaned master audio** (noise removed, gaps & filler sounds "eee"/"aaa" cut) + full transcript with word timestamps + auto viral clips (60–180 s) + manual trim + on-demand video rendering |
 | 🧹 **Audio Cleaning** | 2-stage pipeline: (1) denoise + EBU R128 loudness normalization, (2) silence/gap removal + filler-word removal via word-level Whisper, with a time map so generated video stays in sync with the source |
 | ✂️ **Trim & Recut** | Waveform-based trim editor on master audio and clips; export individual `.mp3` + `.txt` per trim (no ZIP) |
 | ⚡ **GPU Accelerated** | CUDA (Whisper, YOLO) + NVENC (FFmpeg encode 3–5× faster) |
@@ -107,7 +107,7 @@ OLLAMA_HOST=http://localhost:11434    # required when llm_backend: ollama
 2. **Upload** a video file or paste a **YouTube URL**
 3. **Choose presets:**
    - **Content Type:** Podcast / Preaching (Dakwah) / Review / Education / Motivation / Other
-   - **Duration:** 30–60 s / 60–90 s / 90–180 s / Mix / Auto
+   - **Duration:** 60–90 s / 90–180 s / Mix / Auto
    - **Aspect:** 9:16 (Reels/TikTok) / 16:9 (YouTube) / 1:1 (Feed)
    - **Speaker:** Single (auto-reframe) / Split (multi-speaker) / Auto
 4. **Click "Generate"** → watch live progress (STT → Analysis → Cut → Face Tracking)
@@ -121,7 +121,7 @@ OLLAMA_HOST=http://localhost:11434    # required when llm_backend: ollama
 4. **Results** (`/audio-results` page):
    - 🎧 **Master Audio** — full-length, background noise removed, silent gaps cut, filler sounds ("eee", "aaa", "uh"…) removed — waveform player with drag-to-trim
    - 📝 **Full Transcript** with word-level timestamps
-   - 🎯 **Auto Viral Clips** (30–60 s) derived from the cleaned master, each trimmable in the waveform editor
+   - 🎯 **Auto Viral Clips** (60–180 s\) derived from the cleaned master, each trimmable in the waveform editor
    - **Manual Trims** — export any region as individual `.mp3` + `.txt` transcript
    - **Generate Video** — cut the original source video for any clip on demand (timestamps are converted back to the source timeline via the internal time map, so A/V stays in sync)
 

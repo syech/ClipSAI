@@ -310,7 +310,6 @@ CONTENT_PROFILES = {
 }
 
 DURATION_PRESETS = {
-    "30-60 detik (cepat, padat)": (30, 60),
     "60-90 detik (standar)": (60, 90),
     "90-180 detik (mendalam)": (90, 180),
     "Mix (variasi durasi 20-180 detik)": (20, 180),

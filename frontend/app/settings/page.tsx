@@ -256,7 +256,7 @@ export default function SettingsPage() {
                 <Music className="mx-auto mb-2 h-8 w-8 text-brand-to" />
                 <h2 className="mb-1 text-sm font-semibold text-white/80">Mode Audio</h2>
                 <p className="text-xs text-white/50">
-                  Output: Master Audio bersih + Transkrip penuh + Klip otomatis (30-60 detik)<br />
+                  Output: Master Audio bersih + Transkrip penuh + Klip otomatis (60-180 detik)<br />
                   Aspect ratio &amp; layout pembicara tidak berlaku untuk audio.
                 </p>
               </div>
@@ -275,7 +275,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
                   <Music className="h-4 w-4 text-brand-to" />
-                  <span>Auto Clips (Viral Highlights 30-60s)</span>
+                  <span>Auto Clips (Viral Highlights)</span>
                 </div>
                 <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
                   <Music className="h-4 w-4 text-brand-to" />
