@@ -177,6 +177,7 @@ def _save_meta(job: Job) -> None:
                     "score": c.get("score", 0),
                     "reason": c.get("reason", ""),
                     "caption": c.get("caption", ""),
+                    "key_quote": c.get("key_quote") or "",
                     "path": c.get("path"),
                     "start_time": c.get("start_time"),
                     "end_time": c.get("end_time"),

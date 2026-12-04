@@ -21,6 +21,7 @@ export type AudioClip = {
   available: boolean;
   transcript: string;
   transcript_file: string;
+  key_quote?: string;
 };
 
 export type AudioJobResult = {

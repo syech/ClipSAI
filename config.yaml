@@ -83,11 +83,13 @@ ffmpeg:
 audio_processing:
   output_dir: "output_audio"
   # Audio cleaning Tahap 1 (ffmpeg filters) — TANPA pergeseran waktu:
+  # highpass: buang dengung frekuensi rendah (suara kendaraan lewat);
   # afftdn: noise reduction, loudnorm: EBU R128 normalization, aformat: standarkan output.
   # Penghapusan jeda/gap TIDAK di sini (silenceremove dihapus dari chain) —
-  # dilakukan Tahap 2 (silencedetect) supaya bisa ditulis time_map.json yang
+  # dilakukan Tahap 2 (speech coverage word-level Whisper, jeda berisik ikut
+  # terpotong; fallback silencedetect) supaya bisa ditulis time_map.json yang
   # dipakai Generate Video agar tetap sinkron dengan video sumber.
-  cleaning_chain: "afftdn=nr=10:nf=-25, loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
+  cleaning_chain: "highpass=f=80,afftdn=nr=15:nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
   # VAD settings for gap removal
   vad_min_speech_duration: 0.1       # Minimum speech segment duration (seconds)
   vad_min_silence_duration: 0.15     # Minimum silence to split segments (seconds)
@@ -96,6 +98,11 @@ audio_processing:
   # Jeda lebih pendek dari ini (detik) TIDAK dihapus — jeda alami kalimat
   # tetap enak didengar. Jeda >= 0.5s dipotong.
   silence_remove_min_duration: 0.5
+  # Speech coverage (Tahap 2): kata hasil Whisper lokal dengan logprob rata-rata
+  # di bawah ini dianggap halusinasi di daerah berisik (tanpa vokal) dan tidak
+  # dihitung sebagai speech -> jeda berisiknya ikut terpotong. Naikkan bila
+  # vokal pelan ikut terpotong; turun default jika terlalu banyak kata noise lolos.
+  whisper_word_logprob_min: -0.8
   # Filler words to detect/remove (Indonesian + English common), per kata
   # via word-level Whisper (best-effort, hanya jika STT backend lokal).
   filler_words: ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]

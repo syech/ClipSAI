@@ -246,6 +246,11 @@ export default function AudioResultsPage() {
                   </p>
                 )}
 
+                {clip.key_quote && (
+                  <p className="mt-3 rounded-lg border-l-2 border-brand-to bg-ink-700/50 px-3 py-2 text-xs text-white/80">
+                    &ldquo;{clip.key_quote}&rdquo;
+                  </p>
+                )}
                 {clip.reason && (
                   <p className="mt-3 text-xs text-white/50">
                     <strong>Alasan AI:</strong> {clip.reason}

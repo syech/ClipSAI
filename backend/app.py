@@ -243,14 +243,17 @@ RESULTS_FILE = OUTPUT_DIR / "_last_results.json"
 # --- Audio Processing Config ---
 AUDIO_OUTPUT_DIR = PROJECT_ROOT / config.get('audio_processing', {}).get('output_dir', 'output_audio')
 AUDIO_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
-AUDIO_CLEANING_CHAIN = config.get('audio_processing', {}).get('cleaning_chain', 
-    "afftdn=nr=10:nf=-25, loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
+AUDIO_CLEANING_CHAIN = config.get('audio_processing', {}).get('cleaning_chain',
+    "highpass=f=80,afftdn=nr=15:nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
 )
-# Tahap 1 = chain di atas (denoise + normalisasi, TANPA pergeseran waktu).
-# Tahap 2 (enable_filler_removal) = hapus gap/jeda + filler word ("eee", "aaa")
-# via silencedetect + word-level Whisper, lalu concat. Time base master BERGESER
-# vs source — aman karena clean_audio_full menulis time_map.json (interval yang
-# dipertahankan, koordinat source) dan generate_video_from_audio pakai peta itu.
+# Tahap 1 = chain di atas (highpass + denoise + normalisasi, TANPA pergeseran
+# waktu). Highpass membuang dengung frekuensi rendah (suara kendaraan);
+# afftdn meredam noise stasioner.
+# Tahap 2 (enable_filler_removal) = hapus gap/jeda + filler word ("eee", "aaa").
+# Jeda dideteksi dari kata-kata Whisper lokal (jeda berisik pun terpotong),
+# fallback silencedetect. Time base master BERGESER vs source — aman karena
+# clean_audio_full menulis time_map.json (interval yang dipertahankan,
+# koordinat source) dan generate_video_from_audio pakai peta itu.
 AUDIO_ENABLE_FILLER_REMOVAL = config.get('audio_processing', {}).get('enable_filler_removal', True)
 VAD_MIN_SPEECH_DURATION = config.get('audio_processing', {}).get('vad_min_speech_duration', 0.1)
 VAD_MIN_SILENCE_DURATION = config.get('audio_processing', {}).get('vad_min_silence_duration', 0.15)
@@ -258,6 +261,13 @@ VAD_THRESHOLD_DB = config.get('audio_processing', {}).get('vad_threshold_db', -3
 VAD_MERGE_GAP = config.get('audio_processing', {}).get('vad_merge_gap', 0.3)
 # Jeda lebih pendek dari ini TIDAK dihapus (jeda alami kalimat tetap enak didengar).
 SILENCE_REMOVE_MIN_DURATION = config.get('audio_processing', {}).get('silence_remove_min_duration', 0.5)
+# Kata dengan logprob rata-rata di bawah nilai ini dianggap halusinasi
+# (umumnya muncul di daerah berisik tanpa vokal) dan TIDAK dihitung
+# sebagai speech coverage saat gap removal.
+WORD_LOGPROB_MIN = float(config.get('audio_processing', {}).get('whisper_word_logprob_min', -0.8))
+# Konstanta snapping batas klip ke batas kalimat (lihat _snap_clip_boundaries).
+SNAP_TOLERANCE = 4.0    # Maks detik batas klip boleh digeser ke batas kalimat.
+PAUSE_SNAP_GAP = 0.35   # Jeda antar-kata >= ini dianggap batas frasa.
 FILLER_WORDS = {str(w).lower() for w in config.get('audio_processing', {}).get(
     'filler_words', ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
 )}
@@ -608,8 +618,10 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
     Bersihkan audio penuh (full duration) dalam 2 tahap:
     1. Denoise (afftdn) + normalisasi loudness (loudnorm) — TANPA pergeseran
        waktu, jadi timeline source == timeline stage1.
-    2. Bila enable_filler_removal: hapus gap kosong (silencedetect) + filler
-       word ("eee", "aaa", "uh") via word-level faster-whisper, lalu concat
+    2. Bila enable_filler_removal: hapus gap kosong + filler word
+       ("eee", "aaa", "uh"). Speech coverage utamakan word-level Whisper
+       lokal (jeda yang berisi noise ikut terpotong); fallback ke energy
+       threshold (silencedetect) bila model lokal tak tersedia. Lalu concat
        segmen yang tersisa -> master audio (time-bergeser). time_map.json
        (interval dipertahankan, koordinat source) ditulis beriringan agar
        Generate Video bisa menerjemahkan ulang timestamp master -> source.
@@ -652,11 +664,19 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
         _cleanup_file(temp_stage1)
         return ok
 
-    # Tahap 2a: gap kosong — jeda >= SILENCE_REMOVE_MIN_DURATION dipotong
-    kept = _detect_kept_speech_segments(temp_stage1, source_dur, log_prefix)
+    # Tahap 2a: speech coverage. Utamakan kata-kata dari Whisper lokal:
+    # jeda yang berisi noise (suara kendaraan lewat, dengung, dll) ikut
+    # terpotong karena di sana tidak ada kata yang diucapkan. Energy
+    # threshold (silencedetect) justru gagal di situasi ini karena floor
+    # noise-nya bisa jauh di atas threshold.
+    words = _transcribe_words_local(temp_stage1, language, log_prefix, source_dur)
+    kept = _speech_coverage_intervals(words, log_prefix, source_dur)
+    if not kept:
+        # Whisper lokal tak tersedia/gagal: fallback ke energy threshold.
+        kept = _detect_kept_speech_segments(temp_stage1, source_dur, log_prefix)
 
-    # Tahap 2b: filler word (best-effort; hanya jika model Whisper sudah termuat)
-    filler_intervals = _detect_filler_intervals(temp_stage1, language, log_prefix, source_dur)
+    # Tahap 2b: filler word (best-effort; dari transkripsi yang sama di atas)
+    filler_intervals = _detect_filler_intervals_from_words(words, log_prefix, source_dur)
     if filler_intervals:
         kept = _subtract_intervals(kept, filler_intervals)
 
@@ -772,18 +792,19 @@ def _detect_kept_speech_segments(audio_path: str, total_dur: float,
     return kept or [(0.0, total_dur)]
 
 
-def _detect_filler_intervals(audio_path: str, language: Optional[str],
-                             log_prefix: str = "", total_dur: float = 0.0) -> List[Tuple[float, float]]:
-    """Deteksi filler word ("eee", "aaa", "uh", ...) per kata via faster-whisper.
+def _transcribe_words_local(audio_path: str, language: Optional[str],
+                            log_prefix: str = "", total_dur: float = 0.0) -> Optional[List[Dict]]:
+    """Satu transkripsi Whisper lokal untuk keperluan pembersihan audio.
 
-    Best-effort: hanya dipakai jika model Whisper sudah termuat (STT backend
-    lokal). Gagal/dimatikan -> [] (tetap lanjut dengan gap removal saja).
-    Proteksi: bila total penghapusan > 35% durasi, curigai transkripsi salah
-    dan seluruh filler removal di-skip supaya tak kepotong berlebihan.
+    Dipakai bersama oleh speech coverage (gap removal) dan filler word.
+    vad_filter=True + tanpa kondisional teks sebelumnya supaya daerah
+    berisik tanpa vokal (suara kendaraan, dengung) tidak dihalusinasikan
+    menjadi kata. Return [] jika transkripsi berhasil tapi tak ada kata;
+    None jika model tak tersedia / gagal (pemanggil wajib fallback).
     """
     global whisper_model
-    if not FILLER_WORDS or whisper_model is None:
-        return []
+    if whisper_model is None:
+        return None
     try:
         with _whisper_lock:
             segments, _info = whisper_model.transcribe(
@@ -791,32 +812,82 @@ def _detect_filler_intervals(audio_path: str, language: Optional[str],
                 beam_size=1,
                 language=language or None,
                 word_timestamps=True,
-                vad_filter=False,
+                vad_filter=True,
+                condition_on_previous_text=False,
             )
 
-        intervals: List[Tuple[float, float]] = []
+        words: List[Dict] = []
         for seg in segments:
             for w in (getattr(seg, "words", None) or []):
-                token = re.sub(r"[^a-z0-9']", "", (w.word or "").strip().lower())
-                if not token or token not in FILLER_WORDS:
-                    continue
-                s = max(0.0, w.start - 0.05)
-                e = min(w.end + 0.05, total_dur if total_dur else w.end + 0.05)
-                intervals.append((s, e))
-
-        total_cut = sum(e - s for s, e in intervals)
-        if total_dur and total_cut > 0.35 * total_dur:
-            logger.warning(
-                f"{log_prefix}Filler word: {total_cut:.0f}s dari {total_dur:.0f}s akan terpotong "
-                f"(>35%) — transkripsi mencurigakan, filler removal di-skip."
-            )
-            return []
-        if intervals:
-            logger.info(f"{log_prefix}Filler word: {len(intervals)} kata dipotong ({total_cut:.1f}s total).")
-        return intervals
+                # logprob = avg_logprob per kata (0.0 bila tak ada di versi
+                # lama faster-whisper; dianggap confiden).
+                words.append({
+                    "word": (w.word or "").strip(),
+                    "start": max(0.0, w.start - 0.05),
+                    "end": (min(w.end + 0.05, total_dur) if total_dur else w.end + 0.05),
+                    "logprob": float(getattr(w, "avg_logprob", 0.0) or 0.0),
+                })
+        logger.info(f"{log_prefix}Whisper lokal: {len(words)} kata untuk pembersihan.")
+        return words
     except Exception as e:
-        logger.warning(f"{log_prefix}Deteksi filler word gagal (dilewati): {e}")
+        logger.warning(f"{log_prefix}Transkripsi pembersihan gagal, fallback silencedetect: {e}")
+        return None
+
+
+def _speech_coverage_intervals(words: Optional[List[Dict]], log_prefix: str = "",
+                               total_dur: float = 0.0) -> List[Tuple[float, float]]:
+    """Bentuk segmen yang DIPERTAHANKAN dari coverage kata Whisper.
+
+    Jeda >= SILENCE_REMOVE_MIN_DURATION dipotong — termasuk jeda yang
+    berisi noise, karena di sana tak ada kata. Kata logprob-nya rendah
+    (dibawah WORD_LOGPROB_MIN, tipikal halusinasi di daerah berisik)
+    diabaikan supaya segmen noise tak lolos.
+    """
+    if not words:
         return []
+    usable = [w for w in words if w["logprob"] >= WORD_LOGPROB_MIN]
+    if not usable:
+        return []
+    kept = _merge_close_segments([(w["start"], w["end"]) for w in usable],
+                                 SILENCE_REMOVE_MIN_DURATION)
+    if total_dur:
+        kept = [(max(0.0, s), min(total_dur, e)) for s, e in kept]
+    kept = [(s, e) for s, e in kept if (e - s) > 0.05]
+    dropped = len(words) - len(usable)
+    logger.info(
+        f"{log_prefix}speech coverage (whisper): {len(usable)} kata dipertahankan "
+        f"({dropped} rendah-konfiden diabaikan) -> {len(kept)} segmen."
+    )
+    return kept
+
+
+def _detect_filler_intervals_from_words(words: Optional[List[Dict]], log_prefix: str = "",
+                                        total_dur: float = 0.0) -> List[Tuple[float, float]]:
+    """Interval filler word ("eee", "aaa", "uh", ...) dari daftar kata.
+
+    Best-effort: words=None (Whisper tak tersedia) -> [] (tetap lanjut
+    dengan gap removal saja). Proteksi: bila total penghapusan > 35%
+    durasi, curigai transkripsi salah dan filler removal di-skip.
+    """
+    if not FILLER_WORDS or not words:
+        return []
+    intervals: List[Tuple[float, float]] = []
+    for w in words:
+        token = re.sub(r"[^a-z0-9']", "", w["word"].lower())
+        if not token or token not in FILLER_WORDS:
+            continue
+        intervals.append((w["start"], w["end"]))
+
+    total_cut = sum(e - s for s, e in intervals)
+    if total_dur and total_cut > 0.35 * total_dur:
+        logger.warning(
+            f"{log_prefix}Filler word: {total_cut:.0f}s dari {total_dur:.0f}s akan terpotong "
+            f"(>35%) — transkripsi mencurigakan, filler removal di-skip."
+        )
+        return []
+    if intervals:
+        logger.info(f"{log_prefix}Filler word: {len(intervals)} kata dipotong ({total_cut:.1f}s total).")
+    return intervals
 
 
 def _merge_close_segments(segments: List[Tuple[float, float]], gap: float) -> List[Tuple[float, float]]:
@@ -1093,6 +1164,83 @@ def analyze_audio_transcript(transcript: str, content_type: str, duration_mode: 
     return final_clips
 
 
+def _build_sentence_boundaries(word_segments: List[Dict]) -> List[float]:
+    """Kumpulkan waktu batas kalimat/frasa dari kata-kata ber-timestamp.
+
+    Batas = akhir kata yang diakhiri tanda baca (.!?,;:) ATAU titik tengah
+    jeda antar-kata >= PAUSE_SNAP_GAP. Dipakai _snap_clip_boundaries agar
+    klip mulai/selesai di tempat yang "rapi", bukan di tengah kalimat.
+    """
+    bounds = set()
+    prev: Optional[Dict] = None
+    for w in word_segments:
+        text = (w.get("word") or "").strip()
+        if text and text[-1] in ".!?,;:":
+            bounds.add(round(float(w["end"]), 3))
+        if prev is not None:
+            gap = float(w["start"]) - float(prev["end"])
+            if gap >= PAUSE_SNAP_GAP:
+                bounds.add(round((float(prev["end"]) + float(w["start"])) / 2, 3))
+        prev = w
+    return sorted(bounds)
+
+
+def _snap_clip_boundaries(clips: List[Dict], word_segments: List[Dict],
+                          min_dur: int, max_dur: int, is_auto: bool,
+                          log_prefix: str = "") -> List[Dict]:
+    """Geser batas klip ke batas kalimat terdekat agar klip terasa utuh.
+
+    LLM sering memilih window detik mentah di tengah kalimat. Di sini
+    start digeser ke belakang (awal kalimat) dan end digeser ke depan
+    (akhir kalimat), maksimal SNAP_TOLERANCE detik per sisi. Bila preset
+    durasi tetap membuat klip melampaui max_dur, snap ke DALAM (start
+    maju, end mundur); bila itu pula melanggar min_dur, batas asal dipertahankan.
+    Deterministik, tanpa LLM.
+    """
+    if not clips or not word_segments:
+        return clips
+    import bisect
+    bounds = _build_sentence_boundaries(word_segments)
+    if not bounds:
+        return clips
+
+    snapped = 0
+    for clip in clips:
+        s, e = float(clip.get("start_time", 0.0)), float(clip.get("end_time", 0.0))
+        if e - s < 5:
+            continue
+
+        # Snap keluar (memperluas): start mundur ke batas kalimat terdekat
+        # di belakang, end maju ke batas terdekat di depan.
+        i = bisect.bisect_right(bounds, s) - 1
+        ns = bounds[i] if i >= 0 and s - bounds[i] <= SNAP_TOLERANCE else s
+        j = bisect.bisect_left(bounds, e)
+        ne = bounds[j] if j < len(bounds) and bounds[j] - e <= SNAP_TOLERANCE else e
+
+        if not is_auto:
+            # Preset durasi tetap: keluar tidak boleh melampaui max_dur.
+            if ne - ns > max_dur + 0.5:
+                m = bisect.bisect_left(bounds, s)
+                ns2 = bounds[m] if m < len(bounds) and bounds[m] - s <= SNAP_TOLERANCE else s
+                n = bisect.bisect_right(bounds, e) - 1
+                ne2 = bounds[n] if n >= 0 and e - bounds[n] <= SNAP_TOLERANCE else e
+                if ne2 - ns2 >= min_dur - 0.5:
+                    ns, ne = ns2, ne2
+                else:
+                    ns, ne = s, e
+
+        if ns != s or ne != e:
+            snapped += 1
+            clip["start_time"], clip["end_time"] = ns, ne
+            logger.info(
+                f"{log_prefix}Snap klip '{clip.get('title', '')}': "
+                f"{s:.1f}-{e:.1f}s -> {ns:.1f}-{ne:.1f}s"
+            )
+    if snapped:
+        logger.info(f"{log_prefix}Snap batas kalimat: {snapped} dari {len(clips)} klip digeser.")
+    return clips
+
+
 # ==========================================
 # 6. GROQ CLOUD TRANSCRIPTION
 # ==========================================
@@ -1212,6 +1360,14 @@ class Clip(BaseModel):
     start_time: float = Field(description="Waktu mulai (detik)")
     end_time: float = Field(description="Waktu akhir (detik)")
     caption: str = Field(description="Caption medsos siap pakai (Bahasa Indonesia). Tulis semua istilah lengkap, DILARANG singkatan (mis. 'Subhanahu wa Ta'ala' bukan 'SWT', 'yang' bukan 'yg')")
+    key_quote: Optional[str] = Field(
+        default=None,
+        description="1-2 kalimat kunci dari klip ini, dikutip VERBATIM (tepat seperti di transkrip) — inti pesan yang membuat klip ini penting. Kosong bila tidak ada.",
+    )
+    key_quote: Optional[str] = Field(
+        None,
+        description="1-2 kalimat paling penting dari klip ini, dikutip TEPAT (verbatim) dari transkrip. Ini inti pesan yang harus terlihat oleh penonton.",
+    )
 
 
 class VideoAnalysis(BaseModel):
@@ -1247,6 +1403,18 @@ ATURAN PENULISAN (WAJIB, berlaku untuk title DAN caption):
 - Nama gelar/institusi juga ditulis lengkap kecuali sudah lazim sebagai kata.
 """
 
+CLIP_INTEGRITY_RULES = """
+ATURAN KEUTUHAN KLIP (WAJIB, semua gaya konten):
+- Klip harus UTUH dan bisa dipahami TANPA konteks sebelumnya.
+- start_time harus di AWAL kalimat/pikiran yang lengkap, bukan di tengah
+  kalimat. Jika momen penting butuh kalimat pembuka, masukkan kalimat itu.
+- end_time harus di AKHIR kalimat yang lengkap, bukan di tengah kalimat.
+- Penonton/pemirsa yang baru saja membuka klip harus langsung mengerti
+  apa pesannya.
+- Field "key_quote": 1-2 kalimat terpenting dari klip, dikutip TEPAT
+  (verbatim) dari transkrip di atas — inilah inti pesan klip.
+"""
+
 PROMPT_TEMPLATES = {
     "dakwah": """
 Anda ahli konten viral dakwah/kajian Islam.
@@ -1263,8 +1431,8 @@ Untuk setiap klip buat: title (maks 10 kata), caption (nada dakwah santun)
 {viral_caption_rules}
 
 WAJIB kembalikan TEPAT {num_clips} klip berbeda.
-
-Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 95, "start_time": 125.5, "end_time": 180.0, "caption": "..."}}]}}
+{integrity_rules}
+Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 95, "start_time": 125.5, "end_time": 180.0, "caption": "...", "key_quote": "..."}}]}}
 
 TRANSKRIP (Chunk {chunk_num}/{total_chunks}):
 {transcript}
@@ -1287,8 +1455,8 @@ Untuk setiap klip buat: title (maks 10 kata), caption
 {viral_caption_rules}
 
 WAJIB kembalikan TEPAT {num_clips} klip berbeda.
-
-Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 92, "start_time": 125.5, "end_time": 180.0, "caption": "..."}}]}}
+{integrity_rules}
+Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 92, "start_time": 125.5, "end_time": 180.0, "caption": "...", "key_quote": "..."}}]}}
 
 TRANSKRIP (Chunk {chunk_num}/{total_chunks}):
 {transcript}
@@ -1307,8 +1475,8 @@ Untuk setiap klip buat: title (maks 10 kata), caption
 {viral_caption_rules}
 
 WAJIB kembalikan TEPAT {num_clips} klip berbeda.
-
-Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 90, "start_time": 125.5, "end_time": 180.0, "caption": "..."}}]}}
+{integrity_rules}
+Format JSON: {{"clips": [{{"title": "...", "reason": "...", "score": 90, "start_time": 125.5, "end_time": 180.0, "caption": "...", "key_quote": "..."}}]}}
 
 TRANSKRIP (Chunk {chunk_num}/{total_chunks}):
 {transcript}
@@ -1572,6 +1740,7 @@ class SmartChunkProcessor:
             transcript=chunk['text'],
             duration_instruction=duration_instruction,
             viral_caption_rules=VIRAL_CAPTION_RULES,
+            integrity_rules=CLIP_INTEGRITY_RULES,
         )
 
     def _parse_and_offset(self, content: str, chunk: Dict) -> List[Dict]:
@@ -2317,6 +2486,12 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         if not auto_clips:
             return "⚠️ Tidak ada momen viral yang ditemukan.", {}
         
+        # Geser batas klip ke kalimat utuh (bukan di tengah kalimat) memakai
+        # word timestamps. Hanya bisa jika word_segments tersedia (miss cache).
+        auto_clips = _snap_clip_boundaries(
+            auto_clips, word_segments, min_dur, max_dur, is_auto, job_id
+        )
+        
         # --- STAGE 5: CUT AUTO CLIPS ---
         progress(0.80, desc="✂️ Memotong klip audio otomatis...")
         
@@ -2362,6 +2537,7 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
                     "score": clip.get("score", 0),
                     "reason": clip.get("reason", ""),
                     "caption": clip.get("caption", ""),
+                    "key_quote": clip.get("key_quote") or "",
                     "start_time": start,
                     "end_time": end,
                     "duration": end - start,
