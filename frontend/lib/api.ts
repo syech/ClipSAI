@@ -6,7 +6,12 @@ export type Options = {
   durations: string[];
   aspect_ratios: string[];
   stt?: { backend: string; device?: string; model?: string };
-  defaults: { duration: string; aspect_ratio: string; content_type: string };
+  defaults: {
+    duration: string;
+    aspect_ratio: string;
+    content_type: string;
+    speaker_layout?: SpeakerMode;
+  };
 };
 
 export type AudioClip = {
@@ -79,37 +84,52 @@ export async function getOptions(): Promise<Options> {
   return res.json();
 }
 
-// --- Setelan user (API key Groq, backend STT/LLM) — tersimpan per instalasi
-// --- di backend (settings_runtime.json) dan langsung aktif tanpa restart.
-export type AppSettings = {
+// --- Konfigurasi terpusat (semua parameter yang bisa diatur) — GET/POST /config ---
+// Objek flat: key "section.nama" (audio_processing.vad_threshold_db, dll).
+// Seksi "api" disimpan flat tanpa prefix (stt_backend, groq_api_key).
+export type AppConfig = {
   stt_backend: string;
   llm_backend: string;
-  groq_api_key_masked: string;
-  has_groq_key: boolean;
-  stt_status: { backend: string; device?: string; model?: string };
-  llm_status: { backend: string; note?: string };
+  groq_api_key: string;
+  groq_api_key_masked?: string;
+  [key: string]: unknown;
 };
 
-export async function getSettings(): Promise<AppSettings> {
-  const res = await fetch("/api/settings", { cache: "no-store" });
-  if (!res.ok) throw new Error("Gagal memuat setelan");
+export type ConfigSection = "ui" | "api" | "audio_processing" | "video" | "clips";
+
+export async function getConfig(): Promise<AppConfig> {
+  const res = await fetch("/api/config", { cache: "no-store" });
+  if (!res.ok) throw new Error("Gagal memuat konfigurasi");
+  const data = await res.json();
+  return data.config as AppConfig;
+}
+
+export async function saveConfigSection(
+  section: ConfigSection,
+  values: Record<string, unknown>,
+): Promise<{ ok: boolean; section: string; config: AppConfig; message: string }> {
+  const res = await fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ section, values }),
+  });
+  if (!res.ok) {
+    // Validasi gagal: FastAPI mengembalikan {detail:{detail, errors}}.
+    const data = await res.json().catch(() => ({}));
+    const d = data.detail;
+    let msg = "Gagal menyimpan konfigurasi";
+    if (typeof d === "string") msg = d;
+    else if (d && d.errors) msg = Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join("; ");
+    else if (d && d.detail) msg = String(d.detail);
+    throw new Error(msg);
+  }
   return res.json();
 }
 
-export async function saveSettings(input: {
-  groq_api_key?: string;
-  stt_backend?: string;
-  llm_backend?: string;
-}): Promise<AppSettings> {
-  const res = await fetch("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail || "Gagal menyimpan setelan");
-  }
+export async function resetConfig(section?: ConfigSection): Promise<{ ok: boolean; message: string }> {
+  const url = section ? `/api/config/reset?section=${encodeURIComponent(section)}` : "/api/config/reset";
+  const res = await fetch(url, { method: "POST" });
+  if (!res.ok) throw new Error("Gagal mereset konfigurasi");
   return res.json();
 }
 

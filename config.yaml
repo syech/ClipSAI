@@ -107,6 +107,10 @@ audio_processing:
   # Filler words to detect/remove (Indonesian + English common), per kata
   # via word-level Whisper (best-effort, hanya jika STT backend lokal).
   filler_words: ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
+  # Padding ujung segmen speech saat concat: timestamp kata Whisper
+  # meleset ±100-300 ms → pad 0.25s sebelum & sesudah tiap segmen agar
+  # akhir/pemulaan kata tidak terpotong. Naikkan jika masih terasa dipotong.
+  speech_edge_pad: 0.25
   # Tahap 2 cleaning: hapus gap kosong + filler word.
   # Master audio jadi time-bergeser vs source, TAPI aman: clean_audio_full
   # menulis time_map.json dan generate_video_from_audio menerjemahkan
@@ -118,3 +122,16 @@ audio_processing:
   # Auto clip duration preferences
   auto_clip_min_duration: 30         # Minimum auto clip duration (seconds)
   auto_clip_max_duration: 60         # Maximum auto clip duration (seconds)
+
+video:
+  # Face detection / active speaker (dipakai active_speaker.py, dibaca per-render
+  # supaya perubahan Settings langsung aktif tanpa restart)
+  yolo_conf: 0.25                    # Confidence YOLO (default ultralytics); naikkan jika banyak false-positive wajah
+  speaker_layout_default: "auto"     # Default layout bila user tidak memilih: auto|single|split
+  # Preset & CRF dipakai _build_nvenc_command (encoder tetap auto-detect NVENC/libx264)
+  video_preset: "p4"                 # NVENC preset p1 (pelan/kualitas) - p7 (cepat)
+  video_crf: 22                      # CRF/CQ 18-28 (kecil = kualitas lebih baik)
+
+clips:
+  min_viral_score: 0                 # 0 = tanpa filter; >0 = skor viral minimum (skala 0-100)
+  max_auto_clips: 30                 # Plafon klip otomatis per job

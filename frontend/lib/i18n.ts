@@ -59,6 +59,38 @@ const DICT: Record<UILang, Record<string, string>> = {
     saved_ok: "Tersimpan",
     err_save: "Gagal menyimpan setelan",
     start_upload: "Mulai dari Upload",
+    // --- Panel setelan terpusat (tab) ---
+    tab_ui: "Tampilan",
+    tab_api: "API & Backend",
+    tab_audio: "Audio",
+    tab_video: "Face & Video",
+    tab_clips: "Klip Otomatis",
+    settings_note: "Perubahan aktif untuk job berikutnya, tanpa restart.",
+    reset: "Reset",
+    reset_ok: "Direset ke default",
+    err_load_config: "Gagal memuat konfigurasi",
+    err_save_config: "Gagal menyimpan konfigurasi",
+    ui_lang_note: "Pilih bahasa tampilan. Arab memaksa arah tulisan kanan-ke-kiri (RTL).",
+    a_cleaning: "Cleaning Chain (filter ffmpeg)",
+    a_filler_toggle: "Hapus filler & jeda kosong",
+    a_vad_speech: "VAD: durasi bicara min (dtk)",
+    a_vad_silence: "VAD: durasi hening min (dtk)",
+    a_vad_threshold: "VAD: threshold hening (dB)",
+    a_vad_merge: "VAD: gabung jeda bila < (dtk)",
+    a_silence_min: "Jeda < ini tidak dipotong (dtk)",
+    a_logprob: "Logprob min (kata halusinasi)",
+    a_filler_words: "Filler words (satu per baris)",
+    a_edge_pad: "Padding ujung segmen (dtk)",
+    a_format: "Format output audio",
+    a_bitrate: "Bitrate output audio",
+    a_clip_min: "Klip otomatis: durasi min (dtk)",
+    a_clip_max: "Klip otomatis: durasi maks (dtk)",
+    v_yolo: "Confidence deteksi wajah (YOLO)",
+    v_preset: "Preset encoder video",
+    v_crf: "Kualitas encoder (CRF/CQ, 18-28)",
+    v_layout: "Layout pembicara default",
+    c_score: "Skor viral minimum (0-100)",
+    c_max: "Jumlah klip otomatis maks",
   },
   en: {
     ui_lang: "UI Language",
@@ -111,6 +143,38 @@ const DICT: Record<UILang, Record<string, string>> = {
     saved_ok: "Saved",
     err_save: "Failed to save settings",
     start_upload: "Start from Upload",
+    // --- Central settings panel (tabs) ---
+    tab_ui: "Appearance",
+    tab_api: "API & Backend",
+    tab_audio: "Audio",
+    tab_video: "Face & Video",
+    tab_clips: "Auto Clips",
+    settings_note: "Changes apply to the next job, no restart needed.",
+    reset: "Reset",
+    reset_ok: "Reset to defaults",
+    err_load_config: "Failed to load configuration",
+    err_save_config: "Failed to save configuration",
+    ui_lang_note: "Pick the display language. Arabic forces right-to-left (RTL).",
+    a_cleaning: "Cleaning Chain (ffmpeg filters)",
+    a_filler_toggle: "Remove fillers & empty pauses",
+    a_vad_speech: "VAD: min speech duration (s)",
+    a_vad_silence: "VAD: min silence duration (s)",
+    a_vad_threshold: "VAD: silence threshold (dB)",
+    a_vad_merge: "VAD: merge gaps < (s)",
+    a_silence_min: "Gaps < this are kept (s)",
+    a_logprob: "Min logprob (hallucinated words)",
+    a_filler_words: "Filler words (one per line)",
+    a_edge_pad: "Segment edge padding (s)",
+    a_format: "Audio output format",
+    a_bitrate: "Audio output bitrate",
+    a_clip_min: "Auto clip: min duration (s)",
+    a_clip_max: "Auto clip: max duration (s)",
+    v_yolo: "Face detection confidence (YOLO)",
+    v_preset: "Video encoder preset",
+    v_crf: "Encoder quality (CRF/CQ, 18-28)",
+    v_layout: "Default speaker layout",
+    c_score: "Minimum viral score (0-100)",
+    c_max: "Max auto clips",
   },
   ar: {
     ui_lang: "لغة الواجهة",
@@ -163,6 +227,38 @@ const DICT: Record<UILang, Record<string, string>> = {
     saved_ok: "تم الحفظ",
     err_save: "فشل حفظ الإعدادات",
     start_upload: "ابدأ من الرفع",
+    // --- لوحة الإعدادات المركزية (تبويبات) ---
+    tab_ui: "المظهر",
+    tab_api: "الواجهة الخلفية و API",
+    tab_audio: "الصوت",
+    tab_video: "الوجوه والفيديو",
+    tab_clips: "المقاطع التلقائية",
+    settings_note: "تتطبق التغييرات على المهمة التالية دون إعادة تشغيل.",
+    reset: "إعادة تعيين",
+    reset_ok: "تمت الإعادة إلى الافتراضي",
+    err_load_config: "فشل تحميل الإعدادات",
+    err_save_config: "فشل حفظ الإعدادات",
+    ui_lang_note: "اختر لغة العرض. العربية تفرض الاتجاه من اليمين إلى اليسار (RTL).",
+    a_cleaning: "سلسلة التنظيف (فلاتر ffmpeg)",
+    a_filler_words: "كلمات حشو (كلمة في كل سطر)",
+    a_vad_speech: "VAD: أقل مدة كلام (ثانية)",
+    a_vad_silence: "VAD: أقل مدة صمت (ثانية)",
+    a_vad_threshold: "VAD: عتبة الصمت (ديسيبل)",
+    a_vad_merge: "VAD: ضم الفجوات الأقل من (ثانية)",
+    a_silence_min: "الفجوات الأقل من هذه تبقى (ثانية)",
+    a_logprob: "أدنى logprob (كلمات وهمية)",
+    a_filler_toggle: "حذف الحشو والفجوات الفارغة",
+    a_edge_pad: "هامش طرف المقطع (ثانية)",
+    a_format: "صيغة مخرج الصوت",
+    a_bitrate: "معدل بت مخرج الصوت",
+    a_clip_min: "المقطع التلقائي: أدنى مدة (ثانية)",
+    a_clip_max: "المقطع التلقائي: أعلى مدة (ثانية)",
+    v_yolo: "ثقة كشف الوجوه (YOLO)",
+    v_preset: "مواصفات ترميز الفيديو",
+    v_crf: "جودة الترميز (CRF/CQ، 18-28)",
+    v_layout: "تخطيط المتحدث الافتراضي",
+    c_score: "أدنى درجة فايرال (0-100)",
+    c_max: "أقصى عدد مقاطع تلقائية",
   },
 };
 
@@ -173,10 +269,10 @@ function applyDir(lang: UILang) {
 }
 
 export function useUILang() {
-  const [lang, setLangState] = useState<UILang>("id");
+  const [lang, setLangState] = useState<UILang>("en");
 
   useEffect(() => {
-    const saved = (localStorage.getItem(LS_KEY) as UILang) || "id";
+    const saved = (localStorage.getItem(LS_KEY) as UILang) || "en";
     setLangState(saved);
     applyDir(saved);
   }, []);
@@ -190,7 +286,7 @@ export function useUILang() {
   // Interpolasi sederhana {m}/{d} untuk string template.
   const t = useCallback(
     (key: string, vars?: Record<string, string>) => {
-      let s = DICT[lang][key] ?? DICT.id[key] ?? key;
+      let s = DICT[lang][key] ?? DICT.en[key] ?? key;
       if (vars) for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, v);
       return s;
     },

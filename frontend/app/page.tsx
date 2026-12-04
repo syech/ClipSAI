@@ -2,8 +2,9 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { UploadCloud, Link2, ArrowRight, Music, Video } from "lucide-react";
+import { UploadCloud, Link2, ArrowRight, Music, Video, Settings } from "lucide-react";
 import { setPendingUpload } from "@/lib/store";
+import SettingsButton from "@/components/SettingsButton";
 
 type Mode = "video" | "audio";
 
@@ -58,6 +59,8 @@ export default function UploadPage() {
           Lihat project tersimpan
         </button>
       </div>
+
+      <SettingsButton />
 
       {/* Mode Selector */}
       <div className="mb-6 w-full flex gap-3">

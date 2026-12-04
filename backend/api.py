@@ -608,6 +608,7 @@ def get_options() -> Dict[str, Any]:
             "duration": clipsai.DEFAULT_DURATION_PRESET,
             "aspect_ratio": clipsai.DEFAULT_ASPECT_RATIO,
             "content_type": "Lainnya",
+            "speaker_layout": clipsai.get_cfg("video.speaker_layout_default", "auto"),
         },
     }
 
@@ -661,6 +662,271 @@ def update_settings(body: SettingsUpdate) -> Dict[str, Any]:
         )
     clipsai.save_runtime_settings(payload)
     return get_settings()
+
+
+# ==========================================
+# Unified Config Endpoints (sekali jalan untuk semua settings)
+# ==========================================
+
+# Key yang benar-benar dibaca kode, per section. Dipakai GET/POST /config
+# sebagai daftar tunggal (dir() tak bisa dipakai: proxy section RuntimeConfig
+# punya __getattr__ lazy, jadi dir()-nya berisi method built-in, bukan key).
+# Seksi "api" disimpan FLAT di settings_runtime.json (tanpa prefix) karena
+# get_backend()/get_groq_key() membaca key flat "stt_backend"/"groq_api_key".
+_SECTION_KEYS: Dict[str, List[str]] = {
+    "api": ["groq_api_key", "stt_backend", "llm_backend"],
+    "audio_processing": [
+        "cleaning_chain", "enable_filler_removal",
+        "vad_min_speech_duration", "vad_min_silence_duration",
+        "vad_threshold_db", "vad_merge_gap", "silence_remove_min_duration",
+        "whisper_word_logprob_min", "filler_words", "speech_edge_pad",
+        "output_format", "output_bitrate",
+        "auto_clip_min_duration", "auto_clip_max_duration",
+    ],
+    "video": ["yolo_conf", "video_preset", "video_crf", "speaker_layout_default"],
+    "clips": ["min_viral_score", "max_auto_clips"],
+}
+
+
+def _get_effective_config() -> Dict[str, Any]:
+    """Semua setelan efektif (runtime > yaml > default) — flat, untuk panel Settings."""
+    flat: Dict[str, Any] = {
+        "stt_backend": clipsai.get_backend("stt"),
+        "llm_backend": clipsai.get_backend("llm"),
+        "groq_api_key": clipsai.get_groq_key(),
+    }
+    for sec, keys in _SECTION_KEYS.items():
+        if sec == "api":
+            continue
+        for key in keys:
+            flat[f"{sec}.{key}"] = clipsai.get_cfg(f"{sec}.{key}")
+    if flat["groq_api_key"]:
+        flat["groq_api_key_masked"] = _mask_key(flat["groq_api_key"])
+    return flat
+
+
+def _section_effective(section: str) -> Dict[str, Any]:
+    """Nilai efektif satu section (untuk response POST/GET config)."""
+    if section == "api":
+        key = clipsai.get_groq_key()
+        return {
+            "groq_api_key": key,
+            "groq_api_key_masked": _mask_key(key) if key else "",
+            "stt_backend": clipsai.get_backend("stt"),
+            "llm_backend": clipsai.get_backend("llm"),
+        }
+    return {f"{section}.{k}": clipsai.get_cfg(f"{section}.{k}") for k in _SECTION_KEYS[section]}
+
+
+class ConfigSectionUpdate(BaseModel):
+    """Payload untuk update satu section config."""
+    section: str  # api | audio_processing | video | clips | advanced
+    values: Dict[str, Any]
+
+
+@api.get("/config")
+def get_config() -> Dict[str, Any]:
+    """Semua config efektif (flat) untuk ditampilkan di Settings tabs."""
+    return {
+        "config": _get_effective_config(),
+        "sections": list(_SECTION_KEYS.keys()),
+    }
+
+
+def _validate_section(section: str, values: Dict[str, Any]) -> Dict[str, Any]:
+    """Validasi nilai per section. Return dict error jika ada, kosong jika OK.
+    Key tak dikenal di section diabaikan di sini (ditolak di POST /config)."""
+    errors = {}
+    if section == "api":
+        if "stt_backend" in values and values["stt_backend"] not in ("whisper", "groq"):
+            errors["stt_backend"] = "Harus 'whisper' atau 'groq'"
+        if "llm_backend" in values and values["llm_backend"] not in ("groq", "ollama"):
+            errors["llm_backend"] = "Harus 'groq' atau 'ollama'"
+        if "groq_api_key" in values and values["groq_api_key"]:
+            if not str(values["groq_api_key"]).startswith("gsk_"):
+                errors["groq_api_key"] = "Format key Groq tidak valid (harus awalan gsk_)"
+        # Cross-check: groq backend but no key anywhere
+        stt_b = values.get("stt_backend") or clipsai.get_backend("stt")
+        llm_b = values.get("llm_backend") or clipsai.get_backend("llm")
+        key = values.get("groq_api_key") or clipsai.get_groq_key()
+        if (stt_b == "groq" or llm_b == "groq") and not key:
+            errors["groq_api_key"] = "Backend groq dipilih tapi API key kosong"
+    elif section == "audio_processing":
+        # Range checks
+        ranges = {
+            "vad_threshold_db": (-60, -20),
+            "vad_merge_gap": (0.05, 2.0),
+            "silence_remove_min_duration": (0.1, 3.0),
+            "whisper_word_logprob_min": (-2.0, 0.0),
+            "speech_edge_pad": (0.0, 1.0),
+            "vad_min_speech_duration": (0.01, 5.0),
+            "vad_min_silence_duration": (0.01, 5.0),
+        }
+        for key, (lo, hi) in ranges.items():
+            if key in values:
+                try:
+                    v = float(values[key])
+                    if not (lo <= v <= hi):
+                        errors[key] = f"Harus {lo}–{hi}"
+                except (TypeError, ValueError):
+                    errors[key] = "Harus angka"
+        int_ranges = {
+            "auto_clip_min_duration": (10, 300),
+            "auto_clip_max_duration": (10, 600),
+        }
+        for key, (lo, hi) in int_ranges.items():
+            if key in values:
+                try:
+                    v = int(values[key])
+                    if not (lo <= v <= hi):
+                        errors[key] = f"Harus {lo}–{hi} detik"
+                except (TypeError, ValueError):
+                    errors[key] = "Harus integer"
+        if "enable_filler_removal" in values and not isinstance(values["enable_filler_removal"], bool):
+            errors["enable_filler_removal"] = "Harus true/false"
+        if "output_bitrate" in values and values["output_bitrate"] not in ("64k", "128k", "192k", "256k", "320k"):
+            errors["output_bitrate"] = "Pilih 64k/128k/192k/256k/320k"
+        if "output_format" in values and values["output_format"] not in ("mp3", "wav"):
+            errors["output_format"] = "Harus 'mp3' atau 'wav'"
+    elif section == "video":
+        if "yolo_conf" in values:
+            try:
+                v = float(values["yolo_conf"])
+                if not (0.05 <= v <= 0.9):
+                    errors["yolo_conf"] = "Harus 0.05–0.9"
+            except (TypeError, ValueError):
+                errors["yolo_conf"] = "Harus angka"
+        if "video_preset" in values and values["video_preset"] not in tuple(f"p{i}" for i in range(1, 8)):
+            errors["video_preset"] = "Harus p1–p7"
+        if "video_crf" in values:
+            try:
+                v = int(values["video_crf"])
+                if not (18 <= v <= 28):
+                    errors["video_crf"] = "Harus 18–28"
+            except (TypeError, ValueError):
+                errors["video_crf"] = "Harus integer"
+        if "speaker_layout_default" in values and values["speaker_layout_default"] not in ("auto", "single", "split"):
+            errors["speaker_layout_default"] = "Harus auto/single/split"
+    elif section == "clips":
+        if "min_viral_score" in values:
+            try:
+                v = float(values["min_viral_score"])
+                if not (0.0 <= v <= 100.0):
+                    errors["min_viral_score"] = "Harus 0–100"
+            except (TypeError, ValueError):
+                errors["min_viral_score"] = "Harus angka"
+        if "max_auto_clips" in values:
+            try:
+                v = int(values["max_auto_clips"])
+                if not (1 <= v <= 50):
+                    errors["max_auto_clips"] = "Harus 1–50"
+            except (TypeError, ValueError):
+                errors["max_auto_clips"] = "Harus integer"
+    return errors
+
+
+@api.post("/config")
+def update_config(body: ConfigSectionUpdate) -> Dict[str, Any]:
+    """Update satu section config. Validasi, simpan ke runtime, reload, return effective."""
+    section = body.section
+    values = body.values
+    
+    if section not in _SECTION_KEYS:
+        raise HTTPException(400, f"Section tidak valid: {section}")
+
+    # Validasi
+    errors = _validate_section(section, values)
+    if errors:
+        raise HTTPException(400, {"detail": "Validasi gagal", "errors": errors})
+    
+    # Tolak key tak dikenal di section (mencegah flat key yatim yang tak dibaca kode)
+    unknown = set(values) - set(_SECTION_KEYS[section])
+    if unknown:
+        raise HTTPException(400, {"detail": "Key tidak dikenal",
+                                   "errors": {k: "bukan bagian section ini" for k in unknown}})
+
+    if section == "api":
+        # Key api disimpan FLAT (dibaca get_groq_key()/get_backend()), tanpa prefix.
+        if isinstance(values.get("groq_api_key"), str) and not values["groq_api_key"]:
+            runtime = clipsai.load_runtime_settings()
+            runtime.pop("groq_api_key", None)
+            clipsai.save_runtime_settings(runtime)
+        else:
+            clipsai.save_runtime_settings(dict(values))
+    else:
+        if section == "audio_processing" and isinstance(values.get("filler_words"), str):
+            values["filler_words"] = [w.strip().lower() for w in values["filler_words"].splitlines() if w.strip()]
+        clipsai.save_runtime_settings({f"{section}.{k}": v for k, v in values.items()})
+
+    clipsai.runtime_cfg.reload()
+    clipsai.refresh_config_globals()  # konstanta modul ikut nilai baru, tanpa restart
+
+    result = _section_effective(section)
+    return {
+        "ok": True,
+        "section": section,
+        "config": result,
+        "message": f"Section '{section}' tersimpan & aktif untuk job berikutnya",
+    }
+
+
+@api.post("/config/reset")
+def reset_config(section: Optional[str] = None) -> Dict[str, Any]:
+    """Reset section ke default (hapus dari runtime settings) atau semua section."""
+    if section:
+        if section not in _SECTION_KEYS:
+            raise HTTPException(400, "Section tidak valid")
+        # Hapus flat keys dengan prefix section
+        runtime = clipsai.load_runtime_settings()
+        for k in [k for k in runtime if k.startswith(f"{section}.")]:
+            runtime.pop(k, None)
+        # Key api disimpan flat (tanpa prefix)
+        if section == "api":
+            for k in ("groq_api_key", "stt_backend", "llm_backend"):
+                runtime.pop(k, None)
+        clipsai.save_runtime_settings(runtime)
+        clipsai.runtime_cfg.reload()
+        clipsai.refresh_config_globals()
+        return {"ok": True, "message": f"Section '{section}' direset ke default"}
+    else:
+        # Reset semua: hapus file runtime
+        try:
+            clipsai.RUNTIME_SETTINGS_PATH.unlink(missing_ok=True)
+        except Exception:
+            pass
+        clipsai.runtime_cfg.reload()
+        clipsai.refresh_config_globals()
+        return {"ok": True, "message": "Semua config direset ke default (config.yaml)"}
+
+
+@api.get("/config/export")
+def export_config() -> StreamingResponse:
+    """Export settings_runtime.json sebagai file download."""
+    import io
+    runtime = clipsai.load_runtime_settings()
+    content = json.dumps(runtime, ensure_ascii=False, indent=2)
+    buf = io.BytesIO(content.encode("utf-8"))
+    return StreamingResponse(
+        buf,
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="settings_runtime.json"'},
+    )
+
+
+@api.post("/config/import")
+async def import_config(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """Import settings_runtime.json (replace)."""
+    try:
+        content = await file.read()
+        data = json.loads(content.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("JSON root harus object")
+        clipsai.save_runtime_settings(data)
+        clipsai.runtime_cfg.reload()
+        clipsai.refresh_config_globals()
+        return {"ok": True, "message": "Config di-import & aktif"}
+    except Exception as e:
+        raise HTTPException(400, f"Import gagal: {e}")
 
 
 class CreateJobBody(BaseModel):

@@ -263,6 +263,103 @@ def get_backend(kind: str) -> str:
     return val or (STT_BACKEND if kind == "stt" else LLM_BACKEND)
 
 
+# ==========================================
+# 2b. Runtime Config — single source of truth untuk semua parameter
+# ==========================================
+class RuntimeConfig:
+    """Konfigurasi terpadu: runtime settings (settings_runtime.json) > config.yaml > default.
+    Semua akses via get(path) atau property; reload() dipanggil POST /config."""
+
+    def __init__(self):
+        self._config = config  # config.yaml (dict)
+        self._runtime: Dict = {}
+        self.reload()
+
+    def reload(self):
+        self._runtime = load_runtime_settings()
+
+    def _get_runtime(self, path: str, default=None):
+        """Ambil dari runtime settings pakai dot-path: 'audio_processing.vad_threshold_db'.
+        File runtime menyimpan key FLAT ("audio_processing.vad_threshold_db" di level
+        atas), jadi cek flat dulu; lookup nested untuk kompatibilitas."""
+        flat = self._runtime.get(path)
+        if flat is not None:
+            return flat
+        cur = self._runtime
+        for part in path.split('.'):
+            if not isinstance(cur, dict) or part not in cur:
+                return default
+            cur = cur[part]
+        return cur
+
+    def _get_yaml(self, path: str, default=None):
+        cur = self._config
+        for part in path.split('.'):
+            if not isinstance(cur, dict) or part not in cur:
+                return default
+            cur = cur[part]
+        return cur
+
+    def get(self, path: str, default=None):
+        """Priority: runtime > yaml > default."""
+        val = self._get_runtime(path)
+        if val is not None:
+            return val
+        val = self._get_yaml(path)
+        if val is not None:
+            return val
+        return default
+
+    # ----- Convenience properties (pakai di kode pengganti konstanta) -----
+    @property
+    def api(self):
+        return self._section("api")
+
+    @property
+    def audio_processing(self):
+        return self._section("audio_processing")
+
+    @property
+    def video(self):
+        return self._section("video")
+
+    @property
+    def clips(self):
+        return self._section("clips")
+
+    @property
+    def advanced(self):
+        return self._section("advanced")
+
+    def _section(self, prefix: str):
+        """Return object dengan __getattr__ -> get(f'{prefix}.{attr}')."""
+        class Section:
+            def __init__(self, parent, pfx):
+                self._parent = parent
+                self._pfx = pfx
+            def __getattr__(self, name):
+                return self._parent.get(f"{self._pfx}.{name}")
+            def __getitem__(self, name):
+                return self.__getattr__(name)
+            def get(self, name, default=None):
+                return self._parent.get(f"{self._pfx}.{name}", default)
+        return Section(self, prefix)
+
+    # Backward-compat flat keys for existing code
+    def __getattr__(self, name):
+        # Allow cfg.groq_api_key, cfg.stt_backend, cfg.llm_backend
+        return self.get(name)
+
+
+# Global instance
+runtime_cfg = RuntimeConfig()
+
+# Helper function for backward compat
+def get_cfg(path: str, default=None):
+    return runtime_cfg.get(path, default)
+
+
+# ==========================================
 # Peringatan (bukan crash): backend cloud tanpa key tetap bisa start; job
 # akan gagal jelas saat dijalankan, atau user set key dari panel Settings.
 if get_backend("stt") == "groq" and not get_groq_key():
@@ -279,9 +376,9 @@ JOBS_DIR.mkdir(exist_ok=True)
 RESULTS_FILE = OUTPUT_DIR / "_last_results.json"
 
 # --- Audio Processing Config ---
-AUDIO_OUTPUT_DIR = PROJECT_ROOT / config.get('audio_processing', {}).get('output_dir', 'output_audio')
+AUDIO_OUTPUT_DIR = PROJECT_ROOT / get_cfg('audio_processing.output_dir', 'output_audio')
 AUDIO_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
-AUDIO_CLEANING_CHAIN = config.get('audio_processing', {}).get('cleaning_chain',
+AUDIO_CLEANING_CHAIN = get_cfg('audio_processing.cleaning_chain',
     "highpass=f=80,afftdn=nr=15:nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
 )
 # Tahap 1 = chain di atas (highpass + denoise + normalisasi, TANPA pergeseran
@@ -292,27 +389,94 @@ AUDIO_CLEANING_CHAIN = config.get('audio_processing', {}).get('cleaning_chain',
 # fallback silencedetect. Time base master BERGESER vs source — aman karena
 # clean_audio_full menulis time_map.json (interval yang dipertahankan,
 # koordinat source) dan generate_video_from_audio pakai peta itu.
-AUDIO_ENABLE_FILLER_REMOVAL = config.get('audio_processing', {}).get('enable_filler_removal', True)
-VAD_MIN_SPEECH_DURATION = config.get('audio_processing', {}).get('vad_min_speech_duration', 0.1)
-VAD_MIN_SILENCE_DURATION = config.get('audio_processing', {}).get('vad_min_silence_duration', 0.15)
-VAD_THRESHOLD_DB = config.get('audio_processing', {}).get('vad_threshold_db', -35)
-VAD_MERGE_GAP = config.get('audio_processing', {}).get('vad_merge_gap', 0.3)
+AUDIO_ENABLE_FILLER_REMOVAL = get_cfg('audio_processing.enable_filler_removal', True)
+VAD_MIN_SPEECH_DURATION = get_cfg('audio_processing.vad_min_speech_duration', 0.1)
+VAD_MIN_SILENCE_DURATION = get_cfg('audio_processing.vad_min_silence_duration', 0.15)
+VAD_THRESHOLD_DB = get_cfg('audio_processing.vad_threshold_db', -35)
+VAD_MERGE_GAP = get_cfg('audio_processing.vad_merge_gap', 0.3)
 # Jeda lebih pendek dari ini TIDAK dihapus (jeda alami kalimat tetap enak didengar).
-SILENCE_REMOVE_MIN_DURATION = config.get('audio_processing', {}).get('silence_remove_min_duration', 0.5)
+SILENCE_REMOVE_MIN_DURATION = get_cfg('audio_processing.silence_remove_min_duration', 0.5)
 # Kata dengan logprob rata-rata di bawah nilai ini dianggap halusinasi
 # (umumnya muncul di daerah berisik tanpa vokal) dan TIDAK dihitung
 # sebagai speech coverage saat gap removal.
-WORD_LOGPROB_MIN = float(config.get('audio_processing', {}).get('whisper_word_logprob_min', -0.8))
+WORD_LOGPROB_MIN = float(get_cfg('audio_processing.whisper_word_logprob_min', -0.8))
+# Padding kedua ujung segmen speech saat concat: timestamp kata Whisper bisa
+# meleset ±100-300 ms, tanpa padding ujung kata ikut terpotong.
+SPEECH_EDGE_PAD = float(get_cfg('audio_processing.speech_edge_pad', 0.25))
 # Konstanta snapping batas klip ke batas kalimat (lihat _snap_clip_boundaries).
 SNAP_TOLERANCE = 4.0    # Maks detik batas klip boleh digeser ke batas kalimat.
 PAUSE_SNAP_GAP = 0.35   # Jeda antar-kata >= ini dianggap batas frasa.
-FILLER_WORDS = {str(w).lower() for w in config.get('audio_processing', {}).get(
-    'filler_words', ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
+FILLER_WORDS = {str(w).lower() for w in get_cfg('audio_processing.filler_words', 
+    ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
 )}
-AUDIO_OUTPUT_FORMAT = config.get('audio_processing', {}).get('output_format', 'mp3')
-AUDIO_OUTPUT_BITRATE = config.get('audio_processing', {}).get('output_bitrate', '192k')
-AUTO_CLIP_MIN_DURATION = config.get('audio_processing', {}).get('auto_clip_min_duration', 30)
-AUTO_CLIP_MAX_DURATION = config.get('audio_processing', {}).get('auto_clip_max_duration', 60)
+AUDIO_OUTPUT_FORMAT = get_cfg('audio_processing.output_format', 'mp3')
+AUDIO_OUTPUT_BITRATE = get_cfg('audio_processing.output_bitrate', '192k')
+AUTO_CLIP_MIN_DURATION = get_cfg('audio_processing.auto_clip_min_duration', 30)
+AUTO_CLIP_MAX_DURATION = get_cfg('audio_processing.auto_clip_max_duration', 60)
+
+# --- Hot reload: konstanta di atas hanya dievaluasi SEKALI saat import.
+# refresh_config_globals() menugaskan ulang dari runtime settings supaya
+# perubahan Settings aktif untuk job berikutnya tanpa restart backend.
+# api.py memanggilnya tiap simpan (POST /config, /config/reset, /config/import).
+# Batasan (sengaja): MAX_CONCURRENT_JOBS & OUTPUT_DIR dipakai saat import
+# (semaphore/direktori), jadi tetap butuh restart.
+_REFRESH_TABLE: List[Tuple[str, str, object]] = [
+    ("STT_BACKEND", "ai.stt_backend", "groq"),
+    ("TRY_YOUTUBE_SUBS", "ai.try_youtube_subs_first", True),
+    ("GROQ_MODEL", "ai.groq_model", "whisper-large-v3"),
+    ("GROQ_LANGUAGE", "ai.groq_language", "id"),
+    ("GROQ_TIMEOUT", "ai.groq_timeout_seconds", 60),
+    ("GROQ_RETRIES", "ai.groq_retries", 3),
+    ("WHISPER_MODEL_SIZE", "ai.whisper_model", "medium"),
+    ("WHISPER_MODEL_CPU", "ai.whisper_model_cpu", "small"),
+    ("WHISPER_DEVICE", "ai.whisper_device", "cuda"),
+    ("WHISPER_COMPUTE_TYPE", "ai.whisper_compute_type", "float16"),
+    ("VAD_FILTER", "ai.vad_filter", True),
+    ("AUDIO_BITRATE_KBPS", "ai.audio_extract_bitrate_kbps", 64),
+    ("LLM_BACKEND", "ai.llm_backend", "groq"),
+    ("TEMPERATURE", "ai.temperature", 0.3),
+    ("GROQ_LLM_MODEL", "ai.groq_llm_model", "llama-3.3-70b-versatile"),
+    ("GROQ_MAX_CHARS", "ai.groq_max_chars_single_call", 5000),
+    ("GROQ_TPM_LIMIT", "ai.groq_tpm_limit", 12000),
+    ("GROQ_TPM_SAFETY", "ai.groq_tpm_safety_margin", 0.75),
+    ("GROQ_MAX_WAIT", "ai.groq_rate_limit_max_wait_seconds", 8),
+    ("OLLAMA_MODEL", "ai.ollama_model", "qwen2.5:14b"),
+    ("OLLAMA_RETRIES", "ai.ollama_retries", 3),
+    ("OLLAMA_RETRY_BASE", "ai.ollama_retry_base_seconds", 2),
+    ("MAX_PARALLEL_CHUNKS", "ai.max_parallel_chunks", 2),
+    ("MAX_VIDEO_MINUTES", "app.max_video_minutes", 180),
+    ("CUT_WORKERS", "app.cut_workers", 3),
+    ("CACHE_TRANSCRIPTS", "app.cache_transcripts", True),
+    ("CACHE_MAX_AGE_HOURS", "app.cache_max_age_hours", 24),
+    ("AUDIO_CLEANING_CHAIN", "audio_processing.cleaning_chain",
+     "highpass=f=80,afftdn=nr=15:nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"),
+    ("AUDIO_ENABLE_FILLER_REMOVAL", "audio_processing.enable_filler_removal", True),
+    ("VAD_MIN_SPEECH_DURATION", "audio_processing.vad_min_speech_duration", 0.1),
+    ("VAD_MIN_SILENCE_DURATION", "audio_processing.vad_min_silence_duration", 0.15),
+    ("VAD_THRESHOLD_DB", "audio_processing.vad_threshold_db", -35),
+    ("VAD_MERGE_GAP", "audio_processing.vad_merge_gap", 0.3),
+    ("SILENCE_REMOVE_MIN_DURATION", "audio_processing.silence_remove_min_duration", 0.5),
+    ("AUDIO_OUTPUT_FORMAT", "audio_processing.output_format", "mp3"),
+    ("AUDIO_OUTPUT_BITRATE", "audio_processing.output_bitrate", "192k"),
+]
+
+
+def refresh_config_globals() -> None:
+    """Tugaskan ulang konstanta modul dari runtime settings (runtime > yaml > default).
+    Dipanggil api.py tiap simpan Settings; job berikutnya otomatis pakai nilai
+    baru (termasuk reload model Whisper bila parameternya berubah)."""
+    g = globals()
+    for name, path, dflt in _REFRESH_TABLE:
+        g[name] = get_cfg(path, dflt)
+    g["WORD_LOGPROB_MIN"] = float(get_cfg("audio_processing.whisper_word_logprob_min", -0.8))
+    g["SPEECH_EDGE_PAD"] = float(get_cfg("audio_processing.speech_edge_pad", 0.25))
+    g["FILLER_WORDS"] = {str(w).lower() for w in get_cfg(
+        "audio_processing.filler_words",
+        ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"])}
+    # Model Whisper: bila parameternya berubah, ensure_whisper_model() akan
+    # memuat ulang saat job berikutnya (marker _whisper_loaded tak cocok).
+
+_whisper_loaded: Tuple[str, str, str] = ()
 
 # ==========================================
 # 3. CONTENT PROFILES & DURATION PRESETS
@@ -379,7 +543,9 @@ def estimate_num_clips(video_duration_seconds: Optional[float], min_dur: int, ma
         return MIN_CLIPS_AUTO
     avg_clip_len = (min_dur + max_dur) / 2
     raw_estimate = video_duration_seconds / (avg_clip_len * 1.2)
-    return int(max(MIN_CLIPS_AUTO, min(MAX_CLIPS_AUTO, round(raw_estimate))))
+    # Plafon dari Settings (clips.max_auto_clips); default = MAX_CLIPS_AUTO (behavior lama).
+    cap = int(get_cfg('clips.max_auto_clips', MAX_CLIPS_AUTO))
+    return int(max(MIN_CLIPS_AUTO, min(cap, round(raw_estimate))))
 
 
 # ==========================================
@@ -453,6 +619,7 @@ if STT_BACKEND == "whisper":
         whisper_model = WhisperModel(
             WHISPER_MODEL_SIZE, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
         )
+        _whisper_loaded = (WHISPER_MODEL_SIZE, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE)
         logger.info(f"Whisper model loaded ({WHISPER_DEVICE}/{WHISPER_COMPUTE_TYPE})")
     except Exception as e:
         # Perangkat tanpa GPU (atau CUDA bermasalah): pakai model lebih kecil + int8
@@ -460,6 +627,7 @@ if STT_BACKEND == "whisper":
         logger.warning(f"Whisper pada {WHISPER_DEVICE} gagal: {e}. Fallback ke CPU/{WHISPER_MODEL_CPU} (int8).")
         whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
         WHISPER_CPU_FALLBACK = True
+        _whisper_loaded = (WHISPER_MODEL_CPU, "cpu", "int8")
 else:
     logger.info(f"STT backend = 'groq' (cloud). Whisper lokal tidak dimuat.")
 
@@ -487,17 +655,21 @@ def llm_status() -> Dict[str, str]:
 def ensure_whisper_model():
     """Pastikan model Whisper lokal terisi; muat lazy bila config semula groq
     (user baru switch ke whisper lewat panel Settings) — dengan fallback ke
-    model kecil CPU bila GPU gagal."""
-    global whisper_model, WHISPER_CPU_FALLBACK
-    if whisper_model is not None:
+    model kecil CPU bila GPU gagal. Muat ulang bila parameter model/perangkat
+    berubah lewat Settings (marker _whisper_loaded tak cocok)."""
+    global whisper_model, WHISPER_CPU_FALLBACK, _whisper_loaded
+    wanted = (WHISPER_MODEL_SIZE, WHISPER_DEVICE, WHISPER_COMPUTE_TYPE)
+    if whisper_model is not None and _whisper_loaded == wanted:
         return
     try:
         whisper_model = WhisperModel(
             WHISPER_MODEL_SIZE, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
         )
+        _whisper_loaded = wanted
     except Exception:
         whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
         WHISPER_CPU_FALLBACK = True
+        _whisper_loaded = (WHISPER_MODEL_CPU, "cpu", "int8")
 
 
 def transcribe_local(source_file: str, language: str) -> str:
@@ -763,6 +935,21 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
     # Gabungkan potongan yang terlalu rapat, buang segmen sisa < 50 ms
     kept = _merge_close_segments(kept, VAD_MERGE_GAP)
     kept = [(max(0.0, s), min(source_dur, e)) for s, e in kept if (e - s) > 0.05]
+    # Padding ujung + simpan kepala file: timestamp kata Whisper meleset
+    # ±beberapa desidetik, jadi tiap segmen diperlebar agar akhir/pemulaan
+    # kata tidak terpotong saat concat. Bila kata pertama mulai dekat 0
+    # (mis. rekaman dibuka "Bismillah..."), jangan buang kepala file.
+    padded: List[Tuple[float, float]] = []
+    for s, e in kept:
+        s = max(0.0, s - SPEECH_EDGE_PAD)
+        e = min(source_dur, e + SPEECH_EDGE_PAD)
+        if padded and s <= padded[-1][1]:
+            padded[-1] = (padded[-1][0], e)
+        else:
+            padded.append((s, e))
+    kept = padded
+    if kept and kept[0][0] <= SILENCE_REMOVE_MIN_DURATION:
+        kept[0] = (0.0, kept[0][1])
 
     if not kept:
         logger.warning(f"{log_prefix}Tidak ada speech terdeteksi — pakai stage1 tanpa potongan.")
@@ -1928,6 +2115,9 @@ def select_best_clips(all_clips: List[Dict], num_clips: int,
     """Sort by score, hapus duplikat overlap, filter durasi."""
     all_clips.sort(key=lambda x: x.get('score', 0), reverse=True)
 
+    # Filter skor viral dari Settings (clips.min_viral_score); 0 = tanpa filter.
+    min_score = float(get_cfg('clips.min_viral_score', 0))
+
     unique: List[Dict] = []
     for clip in all_clips:
         is_dup = False
@@ -1942,7 +2132,8 @@ def select_best_clips(all_clips: List[Dict], num_clips: int,
             unique.append(clip)
 
     final = [c for c in unique[:num_clips]
-             if min_duration <= (c['end_time'] - c['start_time']) <= max_duration]
+             if c.get('score', 0) >= min_score
+             and min_duration <= (c['end_time'] - c['start_time']) <= max_duration]
 
     # Fallback: ambil klip tambahan jika kurang
     if len(final) < num_clips:
@@ -1950,6 +2141,8 @@ def select_best_clips(all_clips: List[Dict], num_clips: int,
             if len(final) >= num_clips:
                 break
             if clip in final:
+                continue
+            if clip.get('score', 0) < min_score:
                 continue
             dur = clip['end_time'] - clip['start_time']
             if dur < min_duration:

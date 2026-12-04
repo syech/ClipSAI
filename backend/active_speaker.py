@@ -5,6 +5,7 @@ import os
 import threading
 import time
 import yaml
+import json
 from ultralytics import YOLO
 
 # ==========================================
@@ -18,6 +19,42 @@ if os.path.exists(CONFIG_PATH):
         config = yaml.safe_load(f)
 else:
     config = {'ai': {'face_interval': 15, 'smoothing': 0.03}}
+
+# --- Runtime settings (panel Settings) ---
+# settings_runtime.json menyimpan key FLAT ("video.yolo_conf", "stt_backend", dst).
+# Cache per-mtime: file hanya dibaca ulang saat user menyimpan Settings, jadi
+# loop deteksi per-frame tidak menyentuh disk.
+_RT_CACHE = {"mtime": None, "data": {}}
+
+
+def _runtime_cfg() -> dict:
+    p = os.path.join(_PROJECT_ROOT, 'settings_runtime.json')
+    try:
+        mtime = os.path.getmtime(p)
+    except OSError:
+        return {}
+    if _RT_CACHE["mtime"] != mtime:
+        try:
+            with open(p, encoding='utf-8') as f:
+                _RT_CACHE["data"] = json.load(f)
+            _RT_CACHE["mtime"] = mtime
+        except (OSError, json.JSONDecodeError):
+            return {}
+    return _RT_CACHE["data"]
+
+
+def _cfg_get(dot_path: str, default=None):
+    """Prioritas setelan: settings_runtime.json (key flat) > config.yaml > default."""
+    v = _runtime_cfg().get(dot_path)
+    if v is not None:
+        return v
+    cur = config
+    for part in dot_path.split('.'):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        else:
+            return default
+    return cur
 
 YOLO_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'yolov8n-face.pt')
 
@@ -43,6 +80,12 @@ except Exception as e:
     print(f"⚠️ Gagal load YOLO ke GPU ({e}), fallback ke CPU (deteksi wajah akan lebih lambat).")
     model.to('cpu')
     DEVICE = 'cpu'
+
+
+def _detect_faces(frame):
+    """Deteksi wajah YOLO; confidence dari Settings (video.yolo_conf)."""
+    return model(frame, conf=float(_cfg_get('video.yolo_conf', 0.25)),
+                 verbose=False, device=DEVICE)
 
 # ==========================================
 # 2. ACTIVE SPEAKER HEURISTIC - KONSTANTA
@@ -433,7 +476,7 @@ def _track_and_crop(input_video: str, output_video: str, face_interval: int = 4,
             # --- STRATEGI OPTIMASI: SMART FRAME SKIPPING ---
             if frame_count % frame_skip_interval == 0:
                 # Deteksi wajah (SEMUA wajah, bukan cuma 1) hanya dilakukan pada interval tertentu
-                results = model(frame, verbose=False, device=DEVICE)
+                results = _detect_faces(frame)
                 boxes = results[0].boxes
                 boxes_xyxy = [b.xyxy[0].cpu().numpy() for b in boxes] if len(boxes) > 0 else []
                 tracks = _update_tracks_with_detections(tracks, boxes_xyxy)
@@ -548,10 +591,13 @@ _CACHED_ENCODER: str | None = None
 
 
 def _encoder_args() -> list:
-    """Argumen ffmpeg untuk encoder video yang tersedia."""
+    """Argumen ffmpeg untuk encoder video yang tersedia.
+    Preset & CRF/CQ bisa diatur dari Settings (video.video_preset / video.video_crf)."""
+    preset = str(_cfg_get('video.video_preset', 'p4'))
+    crf = str(int(_cfg_get('video.video_crf', 22)))
     if _video_encoder() == "h264_nvenc":
-        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-rc", "constqp"]
-    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+        return ["-c:v", "h264_nvenc", "-preset", preset, "-cq", crf, "-rc", "constqp"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", crf]
 
 
 def _build_nvenc_command(input_video: str, output_video: str, target_w: int,
@@ -652,7 +698,7 @@ def _track_and_split(input_video: str, output_video: str, face_interval: int = 4
                 break
 
             if frame_count % frame_skip_interval == 0:
-                results = model(frame, verbose=False, device=DEVICE)
+                results = _detect_faces(frame)
                 boxes = results[0].boxes
                 boxes_xyxy = [b.xyxy[0].cpu().numpy() for b in boxes] if len(boxes) > 0 else []
                 tracks = _update_tracks_with_detections(tracks, boxes_xyxy)
@@ -757,7 +803,7 @@ def count_speakers(input_video: str, sample_frames: int = 20, max_panels: int = 
         ret, frame = cap.read()
         if not ret:
             break
-        results = model(frame, verbose=False, device=DEVICE)
+        results = _detect_faces(frame)
         boxes = results[0].boxes
         big = 0
         for b in boxes:
