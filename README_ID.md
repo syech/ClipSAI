@@ -1,29 +1,36 @@
 # ClipSAI Pro — Penghasil Klip Viral AI
 
-ClipSAI adalah aplikasi berbasis AI yang menghasilkan klip viral dari file video atau audio. Aplikasi ini mendeteksi wajah, menghapus bunyi pengisi (filler), dan menghasilkan potongan klip yang dioptimalkan untuk platform media sosial.
+**ClipSAI** adalah aplikasi berbasis AI yang menghasilkan klip viral dari file video atau audio. Aplikasi ini mendeteksi wajah, menghapus bunyi pengisi (filler), dan menghasilkan potongan klip yang dioptimalkan untuk platform media sosial seperti TikTok, Instagram Reels, dan YouTube Shorts.
 
-## Fitur Utama
+![Banner ClipSAI](https://img.shields.io/badge/ClipSAI-Pro- purple?style=for-the-badge)
+[![GitHub](https://img.shields.io/badge/GitHub-ClipSAI-181717?style=for-the-badge&logo=github)](https://github.com/syech/ClipSAI)
+[![Lisensi MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
+[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009485?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
 
-- **STT (Speech-to-Text)**: Transkripsi audio menggunakan Whisper (CPU fallback tanpa GPU)
-- **Auto Clipping**: Deteksi klip viral berdasarkan skor viral dan durasi
-- **Face Tracking**: Pelacakan wajah YOLOv8 untuk crop wajah
-- **Multiple Backends**: Groq, Ollama, dan lainnya
-- **Antarfa UI**: Indonesia (ID), English (EN), Arabic (AR - RTL)
+## 📋 Isi
 
-## Struktur Aplikasi
+- [Fitur](#fitur)
+- [Instalasi](#instalasi)
+- [Penggunaan](#penggunaan)
+- [Pengaturan](#pengaturan)
+- [Endpoints API](#endpoints-api)
+- [Docker](#docker)
+- [Bahasa UI](#bahasa-ui)
 
-```
-root/
-├── backend/         # Pipeline inti (STT → LLM → clipping → face tracking)
-├── frontend/        # Antrian Next.js (UI + API proxy)
-├── config.yaml      # Konfigurasi aplikasi (video, clips, dll)
-├── .env             # Variabel lingkungan (API keys)
-├── Dockerfile       # Konfigurasi Docker (frontend)
-├── docker-compose.yml # Konfigurasi Docker Compose
-└── README_ID.md     # Dokumentasi (bahasa Indonesia)
-```
+## ✨ Fitur
 
-## Instalasi Lokal
+| Fitur | Deskripsi |
+|-------|-----------|
+| **STT (Speech-to-Text)** | Transkripsi audio menggunakan Whisper (fallback CPU tanpa GPU) atau Groq cloud |
+| **Auto Clipping** | Deteksi klip viral berdasarkan skor dan durasi |
+| **Face Tracking** | Pelacakan wajah YOLOv8 untuk crop/picture-in-picture |
+| **Multiple Backends** | Groq, Ollama, dan provider LLM lainnya |
+| **Antarfa UI** | Inggris (EN), Indonesia (ID), Arab (AR - RTL) |
+| **Konfigurasi Runtime** | Semua setting berubah langsung — tidak perlu restart server |
+
+## 🚀 Instalasi
 
 ### Backend (Python + FastAPI)
 
@@ -41,34 +48,40 @@ npm install
 npm run dev
 ```
 
-Aplikasi akan tersedia di:
+**Aplikasi tersedia di:**
 - **Frontend**: http://localhost:3000
 - **Backend API**: http://localhost:8000
 
-## Konfigurasi
+## 🛠️ Penggunaan
 
-### Settings UI
+1. Buka http://localhost:3000 di browser
+2. Unggah file audio/video, atau tempel link YouTube
+3. Klik **"Generate Clear Audio"** atau **"Generate Viral Clips"**
+4. Tunggu proses — progress ditampilkan real-time
+5. Download audio bersih, transcript lengkap, atau klip otomatis
 
-Akses pengaturan melalui tombol **⚙️ (ikon gear)** di halaman utama. Panel memiliki 5 tab:
+## ⚙️ Pengaturan
 
-1. **Tampilan** — Bahasa UI (ID/EN/AR), switch tampilan
-2. **API & Backend** — Setting kunci API Groq/Ollama, backend STT/LLM
-3. **Audio Processing** — VAD, penghasil pembantu, parameter filer
-4. **Face & Video** — Konfidensi YOLO, preset video, CRF
-5. **Klip Otomatis** — Skor viral minimal, maksimal klip otomatis
+Akses pengaturan melalui tombol **⚙️ (ikon gear)** di halaman unggah. Modal berisi 5 tab:
 
-Semua perubahan diterapkan langsung tanpa perlu restart server (runtime settings store).
+1. **Tampilan** — Bahasa UI (EN/ID/AR), mode light/dark
+2. **API & Backend** — Kunci API Groq, pemilihan backend STT/LLM
+3. **Audio** — Parameter VAD, penghasil filler, format/bitrate output
+4. **Face & Video** — Konfidensi YOLO, preset video, kualitas CRF
+5. **Auto Clips** — skor viral minimum, maksimal klip per job
+
+**Semua perubahan langsung bekerja** pada job selanjutnya — tidak perlu restart.
 
 ### Penyimpanan Runtime Settings
 
-- Disimpan di `settings_runtime.json` (root project, tidak committed)
+- Disimpan di `settings_runtime.json` (root project, tidak committed ke git)
 - Kunci API disimpan tanpa prefix (`groq_api_key`, `stt_backend`, `llm_backend`)
-- Parameter lain disimpan sebagai `section.key` (misal: `audio_processing.vad_threshold_db`)
-- Perubahan mengambil effect immediately via `POST /config` + `refresh_config_globals()`
+- Parameter lain sebagai `section.key` (misal: `audio_processing.vad_threshold_db`)
+- Perubahan ambil effect immediately via `POST /config` + `refresh_config_globals()`
 
 ### config.yaml
 
-File konfigurasi utama yang trimmer pada bagian aktif:
+File konfigurasi utama dengan section aktif:
 
 ```yaml
 video:
@@ -81,25 +94,25 @@ clips:
   max_auto_clips: 30
 ```
 
-## Endpoint API Penting
+## 🔌 Endpoints API
 
 | Endpoint | Deskripsi |
-|---|---|
+|----------|-----------|
 | `GET /config` | Kembalikan konfigurasi efektif lengkap |
 | `POST /config` | Simpan konfigurasi section (tanpa restart) |
 | `POST /config/reset` | Reset section ke default yaml |
 | `GET /options` | Daftar opsi preset untuk frontend |
-| `POST /settings | Update kunci API (Groq) |
+| `POST /settings` | Update kunci API (Groq) |
 
-## Docker
+## 🐳 Docker
 
-Build dan jalankan:
+### Build dan jalankan
 
 ```bash
 docker compose up --build
 ```
 
-Atau build manual:
+### Build manual
 
 ```bash
 # Frontend
@@ -109,10 +122,35 @@ docker build -t clipsai/frontend -f Dockerfile .
 docker build -t clipsai/backend -f Dockerfile.backend .
 ```
 
-## Bahasa Antarmuka
+## 🌐 Bahasa UI
 
 - **EN**: English (default)
 - **ID**: Bahasa Indonesia
 - **AR**: العربية (Arabic, Right-to-Left)
 
 Gunakan switcher di pojok kanan atas panel Settings untuk mengubah bahasa.
+
+## 📦 Struktur Proyek
+
+```
+root/
+├── backend/         # Pipeline inti (STT → LLM → clipping → face tracking)
+├── frontend/        # Antrian Next.js (UI + proxy API)
+├── config.yaml      # Konfigurasi aplikasi
+├── .env             # Variabel lingkungan (API keys)
+├── Dockerfile       # Konfigurasi Docker (frontend)
+├── Dockerfile.backend # Konfigurasi Docker (backend)
+├── docker-compose.yml # Komposisi Docker lengkap
+├── output_clips/    # Direktori klip yang dihasilkan
+├── output_audio/    # Direktori audio yang dihasilkan
+└── README_ID.md     # Dokumentasi ini
+```
+
+## 🙏 Pengakuan
+
+- [Whisper](https://github.com/openai/whisper) — speech-to-text
+- [YOLOv8](https://github.com/ultralytics/yolov8) — deteksi wajah
+- [FastAPI](https://fastapi.tiangolo.com/) — framework API
+- [Next.js](https://nextjs.org/) — framework frontend
+- [Groq](https://groq.com/) — inferensi LLM yang cepat
+- [Lucidicons](https://lucide.dev/) — ikon

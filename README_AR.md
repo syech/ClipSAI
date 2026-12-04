@@ -1,29 +1,36 @@
 # ClipSAI Pro — Generator كليبات فيروسي بواسطة AI
 
-ClipSAI هو تطبيق مدعوم بالذكاء الاصطناعي ينتج عنه فيديوهات كلبية من ملفات الفيديو أو الصوت. يقوم التطبيق باكتشاف الوجوه، حذف الأصوات الملء ( filler )، وإنتاج لقطات مُحسّنة لمنصات التواصل الاجتماعي.
+**ClipSAi** هو تطبيق مدعوم بالذكاء الاصطناعي ينتج عنه فيديوهات كلبية من ملفات الفيديو أو الصوت. يقوم التطبيق باكتشاف الوجوه، حذف الأصوات الملء (filler)، وإنتاج لقطات مُحسّنة لمنصات التواصل الاجتماعي مثل TikTok, Instagram Reels, و YouTube Shorts.
 
-## الميزات الرئيسية
+![شريط علوي](https://img.shields.io/badge/ClipSAI-Pro- purple?style=for-the-badge)
+[![GitHub](https://img.shields.io/badge/GitHub-ClipSAI-181717?style=for-the-badge&logo=github)](https://github.com/syech/ClipSAI)
+[![лицензия MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
+[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009485?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
 
-- **STT (Speech-to-Text)**: تحويلSpeech إلى نص باستخدام Whisper (حلولallback للمعالجات بدون GPU)
-- **Auto Clipping**: كشف الكليبات الفيروسية بناءً على الدرجة والدة
-- **Face Tracking**: تتبع الوجوه YOLOv8 لقص الوجه
-- **Multiple Backends**: Groq، Ollama، وغيرها
-- **واجهة مستخدم متعددة اللغات**: إندونيسيا (ID)، إنجليزية (EN)، العربية (AR - RTL)
+## 📋 جدول المحتويات
 
-## هيكل التطبيق
+- [الميزات](#الميزات)
+- [التثبيت](#التثبيت)
+- [الاستخدام](#الاستخدام)
+- [الإعدادات](#الإعدادات)
+- [ endpoints API](#-endpoints-api)
+- [Docker](#docker)
+- [لغات الواجهة](#languages-واجهة-مستخدم)
 
-```
-root/
-├── backend/        # pipeline الأساسي (STT → LLM → القطع → تتبع الوجه)
-├── frontend/       # واجهة Next.js (UI + proxy API)
-├── config.yaml     # إعدادات التطبيق (فيديو، الكليبات، وما إلى ذلك)
-├── .env           # مفاتيح API
-├── Dockerfile      # إعدادات Docker (الواجهة الأمامية)
-├── docker-compose.yml # إعدادات Docker Compose
-└── README_AR.md    # الوثائق (باللغة العربية)
-```
+## ✨ الميزات
 
-## التثبيت المحلي
+| الميزة | الوصف |
+|--------|---------|
+| **STT (Speech-to-Text)** | تحويلSpeech إلى نص باستخدام Whisper (حلولallback للمعالجات بدون GPU) أو Groq cloud |
+| **Auto Clipping** | كشف klip viral بناءً على الدرجة والمدة |
+| **Face Tracking** | تتبع الوجوه YOLOv8 لقص الوجه / picture-in-picture |
+| **Multiple Backends** | Groq, Ollama، وغيرها منProviders LLM |
+| **واجهة مستخدم متعددة اللغات** | الإنجليزية (EN)، الإندونيسية (ID)، العربية (AR - RTL) |
+| **إعدادات Runtime** | جميع الإعدادات تتغير فورًا — لا restart للخادم |
+
+## 🚀 التثبيت
 
 ### الخلفن (Python + FastAPI)
 
@@ -41,34 +48,40 @@ npm install
 npm run dev
 ```
 
-التطبيق متاح في:
+**التطبيق متاح في:**
 - **الواجهة الأمامية**: http://localhost:3000
 - **API الخلفي**: http://localhost:8000
 
-## التكوين
+## 🛠️ الاستخدام
 
-### واجهة Settings
+1. افتح http://localhost:3000 في متصفحك
+2. ارفع ملف صوت/فيديو، أو صق رابط YouTube
+3. اضغط **"Generate Clear Audio"** أو **"Generate Viral Clips"**
+4. انتظر المعالجة — يتم عرض التقدم في الوقت الحقيقي
+5. حمّل audio النظيف، transcript كامل، أو klip otomatis
 
-الوصول إلى الإعدادات عبر زر **⚙️ (رمز الترس)** في الصفحة الرئيسية. اللوحة تحتوي على 5 تبويبات:
+## ⚙️ الإعدادات
 
-1. **العرض** — لغة واجهة (ID/EN/AR)، م-switch العرض
-2. **API & Backend** — إعداد مفاتيح API Groq/Ollama، خلفية STT/LLM
-3. **Audio Processing** — VAD، منشئ filled، 参数 filer
-4. **Face & Video** — مدى_conf YOLO، preset الفيديو، CRF
-5. **Clips التلقائي** — الدرجة الفيروسية الدنيا، الحد الأقصى للكليبات التلقائية
+وصول للإعدادات عبر زر **⚙️ (رمز الترس)** على صفحة الرفع. اللوحة تحتوي على 5 تبويبات:
 
-جميع التعديلات تُطبّق فوراً دون الحاجة لإعادة تشغيل السيرفر (runtime settings store).
+1. **العرض** — لغة الواجهة (EN/ID/AR)، الوضع light/dark
+2. **API & Backend** — مفتاح API Groq، الخلفن STT/LLM
+3. **Audio** — معايير VAD، إزالة filler، format/bitrate output
+4. **Face & Video** — مدى_conf YOLO، preset video، جودة CRF
+5. **Auto Clips** — الدرجة الفيروسية الدنيا، الحد الأقصى للكlip لكل job
+
+**جميع التغييرات تُطبّق فوراً** على الج prochaine — لا restart ضروري.
 
 ### مستودع إعدادات Runtime
 
 - يتم الحفظ في `settings_runtime.json` (جذر المشروع، ليس Commited)
 - مفاتيح API مخزنة بدون بادئة (`groq_api_key`، `stt_backend`، `llm_backend`)
-- البارامترات الأخرى مخزنة كـ `section.key` (مثال: `audio_processing.vad_threshold_db`)
+- البارامترات الأخرى كـ `section.key` (مثال: `audio_processing.vad_threshold_db`)
 - التعديلات تأخذ effect فوراً عبر `POST /config` + `refresh_config_globals()`
 
 ### config.yaml
 
-ملف الإعدادات الرئيسي المختصر في الأقسام النشطة:
+ملف الإعدادات الرئيسي مع الأقسام النشطة:
 
 ```yaml
 video:
@@ -81,25 +94,25 @@ clips:
   max_auto_clips: 30
 ```
 
-## نقاط نهاية API هامة
+## 🔌 endpoints API
 
 | endpoint | الوصف |
-|---|---|
+|----------|---------|
 | `GET /config` | إرجاع الإعدادات الفعالة الكاملة |
 | `POST /config` | حفظ إعدادات القسم (بدون إعادة تشغيل) |
-| `POST /config/reset` | إعادة تعيين القسم إلىdefaults yaml |
+| `POST /config/reset` | إعادة تعيين القسم إلى defaults yaml |
 | `GET /options` | قائمة الخيارات preset للواجهة الأمامية |
-| `POST /settings | تحديث مفاتيح API (Groq) |
+| `POST /settings` | تحديث مفاتيح API (Groq) |
 
-## Docker
+## 🐳 Docker
 
-بناء والتشغيل:
+### بناء والتشغيل
 
 ```bash
 docker compose up --build
 ```
 
-أو بناء يدوي:
+### build يدوي
 
 ```bash
 # Frontend
@@ -109,10 +122,35 @@ docker build -t clipsai/frontend -f Dockerfile .
 docker build -t clipsai/backend -f Dockerfile.backend .
 ```
 
-## لغات الواجهة
+## 🌐 لغات الواجهة
 
 - **EN**: English (default)
 - **ID**: Bahasa Indonesia
 - **AR**: العربية (Right-to-Left)
 
 استخدم switcher في الزاوية اليمنى العلوية من لوحة Settings لتغيير اللغة.
+
+## 📦 هيكل المشروع
+
+```
+root/
+├── backend/        # pipeline الأساسي (STT → LLM → القطع → تتبع الوجه)
+├── frontend/       # واجهة Next.js (UI + proxy API)
+├── config.yaml     # إعدادات التطبيق
+├── .env           # مفاتيح API
+├── Dockerfile      # إعدادات Docker (الواجهة الأمامية)
+├── Dockerfile.backend # إعدادات Docker (الbackend)
+├── docker-compose.yml # إعدادات Docker Compose
+├── output_clips/   # مجلد klip الناتجة
+├── output_audio/   # مجلد audio الناتجة
+└── README_AR.md    # هذه الوثيقة
+```
+
+## 🙏 شكر وتقدير
+
+- [Whisper](https://github.com/openai/whisper) — STT
+- [YOLOv8](https://github.com/ultralytics/yolov8) — كشف الوجه
+- [FastAPI](https://fastapi.tiangolo.com/) — إطار عمل API
+- [Next.js](https://nextjs.org/) — إطار عمل الواجهة
+- [Groq](https://groq.com/) — استنتاج LLM سريع
+- [Lucidicons](https://lucide.dev/) — أيقونات
