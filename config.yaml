@@ -13,7 +13,8 @@ ai:
   groq_language: "id"                # Bahasa default bila user tidak memilih
   groq_timeout_seconds: 60
   groq_retries: 3
-  whisper_model: "medium"            # Model lokal: tiny/base/small/medium/large-v3
+  whisper_model: "medium"            # Model lokal GPU: tiny/base/small/medium/large-v3
+  whisper_model_cpu: "small"         # Model saat fallback CPU (perangkat tanpa GPU) — kecil supaya cepat
   whisper_device: "cuda"             # "cuda" (GPU) atau "cpu"; otomatis fallback ke CPU
   whisper_compute_type: "float16"    # float16 (GPU), int8_float16, atau int8 (CPU)
   vad_filter: true                   # Skip silence di Whisper (lebih cepat & bersih)

@@ -146,6 +146,7 @@ def load_config(path: Path) -> dict:
     ai.setdefault("groq_timeout_seconds", 60)
     ai.setdefault("groq_retries", 3)
     ai.setdefault("whisper_model", "medium")
+    ai.setdefault("whisper_model_cpu", "small")  # model lebih kecil saat fallback CPU (lebih cepat di perangkat lemah)
     ai.setdefault("whisper_device", "cuda")
     ai.setdefault("whisper_compute_type", "float16")
     ai.setdefault("vad_filter", True)
@@ -187,6 +188,7 @@ GROQ_LANGUAGE = config['ai']['groq_language']
 GROQ_TIMEOUT = config['ai']['groq_timeout_seconds']
 GROQ_RETRIES = config['ai']['groq_retries']
 WHISPER_MODEL_SIZE = config['ai']['whisper_model']
+WHISPER_MODEL_CPU = config['ai']['whisper_model_cpu']
 WHISPER_DEVICE = config['ai']['whisper_device']
 WHISPER_COMPUTE_TYPE = config['ai']['whisper_compute_type']
 VAD_FILTER = config['ai']['vad_filter']
@@ -217,20 +219,56 @@ CACHE_MAX_AGE_HOURS = config['app']['cache_max_age_hours']
 AUTH_USERNAME = config['app']['auth_username']
 AUTH_PASSWORD = config['app']['auth_password']
 
-# --- API Keys (dari environment, JANGAN commit) ---
+# --- API Keys: .env sebagai sumber awal (JANGAN commit). Key yang di-set
+# --- user lewat panel Settings disimpan di settings_runtime.json (juga tidak
+# --- di-commit, lihat .gitignore).
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+RUNTIME_SETTINGS_PATH = PROJECT_ROOT / "settings_runtime.json"
 
-# Validasi
-if STT_BACKEND == "groq" and not GROQ_API_KEY:
-    raise EnvironmentError(
-        "stt_backend='groq' tapi GROQ_API_KEY belum di-set. "
-        "Set env var GROQ_API_KEY atau ganti stt_backend ke 'whisper'."
+
+def load_runtime_settings() -> dict:
+    """Setelan user dari panel Settings. Dibaca tiap pemakaian, jadi perubahan
+    langsung aktif tanpa restart. File hilang/korup → {} (aman)."""
+    try:
+        return json.loads(RUNTIME_SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_runtime_settings(updates: dict) -> dict:
+    """Merge & simpan setelan user. Mengembalikan isi lengkap setelah simpan."""
+    merged = load_runtime_settings()
+    merged.update(updates)
+    RUNTIME_SETTINGS_PATH.write_text(
+        json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8"
     )
-if LLM_BACKEND == "groq" and not GROQ_API_KEY:
-    raise EnvironmentError(
-        "llm_backend='groq' tapi GROQ_API_KEY belum di-set. "
-        "Set env var GROQ_API_KEY atau ganti llm_backend ke 'ollama'."
-    )
+    return merged
+
+
+def get_groq_key() -> Optional[str]:
+    """Kunci Groq aktif: key dari panel Settings menang, .env sebagai fallback."""
+    key = load_runtime_settings().get("groq_api_key")
+    return key or os.environ.get("GROQ_API_KEY")
+
+
+def has_groq() -> bool:
+    return bool(get_groq_key())
+
+
+def get_backend(kind: str) -> str:
+    """Backend aktif (kind: 'stt'|'llm'): setelan user menang, config.yaml
+    sebagai default. Dipakai semua titik keputusan agar panel Settings efek
+    langsung."""
+    val = load_runtime_settings().get(f"{kind}_backend")
+    return val or (STT_BACKEND if kind == "stt" else LLM_BACKEND)
+
+
+# Peringatan (bukan crash): backend cloud tanpa key tetap bisa start; job
+# akan gagal jelas saat dijalankan, atau user set key dari panel Settings.
+if get_backend("stt") == "groq" and not get_groq_key():
+    logger.warning("stt_backend='groq' tapi kunci Groq belum ada. Set lewat panel Settings atau .env, atau pakai whisper lokal.")
+if get_backend("llm") == "groq" and not get_groq_key():
+    logger.warning("llm_backend='groq' tapi kunci Groq belum ada. Set lewat panel Settings atau .env, atau pakai ollama.")
 
 # --- Directories ---
 OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
@@ -408,6 +446,7 @@ def release_job_slot(owner: str) -> bool:
 
 
 whisper_model = None
+WHISPER_CPU_FALLBACK = False  # True bila model aktif berjalan di CPU (fallback)
 if STT_BACKEND == "whisper":
     logger.info(f"STT backend = 'whisper' (lokal). Loading model ({WHISPER_MODEL_SIZE})...")
     try:
@@ -416,20 +455,61 @@ if STT_BACKEND == "whisper":
         )
         logger.info(f"Whisper model loaded ({WHISPER_DEVICE}/{WHISPER_COMPUTE_TYPE})")
     except Exception as e:
-        logger.warning(f"Whisper pada {WHISPER_DEVICE} gagal: {e}. Fallback ke CPU/int8.")
-        whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        # Perangkat tanpa GPU (atau CUDA bermasalah): pakai model lebih kecil + int8
+        # supaya transkripsi tetap jalan dan tidak lambat di CPU lemah.
+        logger.warning(f"Whisper pada {WHISPER_DEVICE} gagal: {e}. Fallback ke CPU/{WHISPER_MODEL_CPU} (int8).")
+        whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
+        WHISPER_CPU_FALLBACK = True
 else:
     logger.info(f"STT backend = 'groq' (cloud). Whisper lokal tidak dimuat.")
+
+
+def stt_status() -> Dict[str, str]:
+    """Jalur STT aktif saat ini — dipakai frontend untuk banner visibilitas
+    (perangkat bisa melihat apakah transkripsi jalan di GPU, CPU, atau cloud)."""
+    if get_backend("stt") != "whisper":
+        return {"backend": "groq", "device": "cloud", "model": "whisper-large-v3"}
+    device = "cpu" if WHISPER_CPU_FALLBACK else WHISPER_DEVICE
+    model = WHISPER_MODEL_CPU if WHISPER_CPU_FALLBACK else WHISPER_MODEL_SIZE
+    return {"backend": "whisper", "device": device, "model": model}
+
+
+def llm_status() -> Dict[str, str]:
+    """Jalur LLM aktif saat ini (untuk banner visibilitas di panel Settings)."""
+    backend = get_backend("llm")
+    if backend != "groq":
+        return {"backend": "ollama", "note": "Ollama (lokal)"}
+    if not get_groq_key():
+        return {"backend": "groq", "note": "groq dipilih tapi belum ada key — isi API key di Settings"}
+    return {"backend": "groq", "note": "Groq (cloud)"}
+
+
+def ensure_whisper_model():
+    """Pastikan model Whisper lokal terisi; muat lazy bila config semula groq
+    (user baru switch ke whisper lewat panel Settings) — dengan fallback ke
+    model kecil CPU bila GPU gagal."""
+    global whisper_model, WHISPER_CPU_FALLBACK
+    if whisper_model is not None:
+        return
+    try:
+        whisper_model = WhisperModel(
+            WHISPER_MODEL_SIZE, device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
+        )
+    except Exception:
+        whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
+        WHISPER_CPU_FALLBACK = True
 
 
 def transcribe_local(source_file: str, language: str) -> str:
     """Transkripsi via Whisper lokal, format "[start - end] teks" per segmen.
 
     Bila inferensi di GPU gagal (mis. cublas64_12.dll tak termuat walau model
-    sempat dimuat saat startup), turun sekali ke CPU/int8 supaya job tidak mati
-    total — dulu kegagalan ini langsung mengembalikan error dan job berhenti.
+    sempat dimuat saat startup), turun sekali ke CPU (model kecil, int8) supaya
+    job tidak mati total — dulu kegagalan ini langsung mengembalikan error dan
+    job berhenti.
     """
-    global whisper_model
+    global whisper_model, WHISPER_CPU_FALLBACK
+    ensure_whisper_model()
 
     def _run(model: WhisperModel) -> str:
         with _whisper_lock:
@@ -449,9 +529,10 @@ def transcribe_local(source_file: str, language: str) -> str:
         if whisper_model is None or WHISPER_DEVICE == "cpu":
             raise
         logger.warning(
-            f"Whisper {WHISPER_DEVICE} gagal saat transkripsi: {e}. Fallback ke CPU/int8."
+            f"Whisper {WHISPER_DEVICE} gagal saat transkripsi: {e}. Fallback ke CPU/{WHISPER_MODEL_CPU} (int8)."
         )
-        whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
+        WHISPER_CPU_FALLBACK = True
         return _run(whisper_model)
 
 
@@ -1038,10 +1119,10 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
     """
     log_prefix = f"[{job_id}] " if job_id else ""
     
-    if STT_BACKEND == "groq":
+    if get_backend("stt") == "groq":
         # Groq Whisper API - support word timestamps via verbose_json
         from groq import Groq
-        client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
+        client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
         
         try:
             with open(audio_path, "rb") as f:
@@ -1086,6 +1167,7 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
     else:
         # Local Whisper (faster-whisper)
         global whisper_model
+        ensure_whisper_model()
         with _whisper_lock:
             try:
                 segments, info = whisper_model.transcribe(
@@ -1268,7 +1350,7 @@ def transcribe_with_groq(audio_path: str, job_id: str,
 
     lang = language or GROQ_LANGUAGE or None
     GROQ_FILE_LIMIT = 24 * 1024 * 1024  # 24MB safe limit
-    client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
+    client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
 
     def _transcribe_one(path: str, label: str) -> Optional[List[Tuple[float, float, str]]]:
         for attempt in range(1, GROQ_RETRIES + 1):
@@ -1631,7 +1713,7 @@ class SmartChunkProcessor:
         prompt = self._build_prompt(chunk, chunk_num, total_chunks, num_clips, prompt_style, duration_instruction)
         prompt += "\n\nPENTING: Jawab HANYA dengan JSON valid sesuai format di atas."
 
-        client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
+        client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
         # Kalibrasi: output nyata per klip (title+caption+reason+skor+waktu)
         # ~300-350 token, bukan 700. Over-estimate lama bikin rate limiter Groq
         # (TPM 12k) me-reserve kuota berlebih → lebih lambat & boros tanpa guna.
@@ -1779,8 +1861,8 @@ def _llm_fallback_order() -> List[str]:
     Rantai sengaja hanya Groq (cloud, cepat selama kuota TPM ada) → Ollama
     (lokal, unlimited, jaring pengaman). OpenRouter/Gemini dikeluarkan.
     """
-    order = [LLM_BACKEND]
-    if GROQ_API_KEY and "groq" not in order:
+    order = [get_backend("llm")]
+    if get_groq_key() and "groq" not in order:
         order.append("groq")
     if "ollama" not in order:
         order.append("ollama")
@@ -2007,7 +2089,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         is_url = isinstance(url_or_file, str) and url_or_file.startswith("http")
 
         if is_url:
-            cache_key_str = f"{_cache_key(url_or_file)}_{STT_BACKEND}_{stt_language}"
+            cache_key_str = f"{_cache_key(url_or_file)}_{get_backend('stt')}_{stt_language}"
             source_file = str(job_dir / "source.mp4")
             base_opts = {
                 'format': 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b',
@@ -2061,7 +2143,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 )
         else:
             src_path = url_or_file.name if hasattr(url_or_file, 'name') else str(url_or_file)
-            cache_key_str = f"{_cache_key(src_path)}_{STT_BACKEND}_{stt_language}"
+            cache_key_str = f"{_cache_key(src_path)}_{get_backend('stt')}_{stt_language}"
             source_file = src_path
 
         if not source_file or not os.path.exists(source_file):
@@ -2084,7 +2166,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
             # 1) Whisper LOKAL — jalur utama saat ini (stt_backend: "whisper").
             #    Bahasa yang dipilih user diteruskan supaya Whisper tidak salah
             #    mendeteksi (penting untuk 'ar' & campuran ID/EN).
-            if STT_BACKEND == "whisper" and whisper_model is not None:
+            if get_backend("stt") == "whisper":
                 progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
                 try:
                     segment_transcript = transcribe_local(source_file, stt_language)
@@ -2097,7 +2179,7 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                 segment_transcript = try_youtube_subtitles(url_or_file, job_dir, stt_language)
 
             # 3) Groq Whisper (cloud) — fallback bila backend groq / lokal gagal.
-            if segment_transcript is None and STT_BACKEND == "groq":
+            if segment_transcript is None and get_backend("stt") == "groq":
                 progress(0.15, desc="🎧 Mengekstrak audio...")
                 audio_path = str(job_dir / "audio_extract.mp3")
                 if not extract_audio_for_stt(source_file, audio_path):
@@ -2114,10 +2196,9 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                     return "❌ Transkripsi Groq gagal. Cek log untuk detail.", []
 
             # 4) Whisper lokal sebagai jaring pengaman terakhir (backend groq).
-            if segment_transcript is None and STT_BACKEND != "whisper":
+            if segment_transcript is None and get_backend("stt") != "whisper":
                 progress(0.15, desc="🖥️ Transkripsi via Whisper lokal...")
-                if whisper_model is None:
-                    return "❌ Whisper model tidak tersedia (stt_backend bukan 'whisper').", []
+                ensure_whisper_model()
                 try:
                     segment_transcript = transcribe_local(source_file, stt_language)
                 except Exception as e:
@@ -2366,7 +2447,7 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         is_url = isinstance(url_or_file, str) and url_or_file.startswith("http")
         
         if is_url:
-            cache_key_str = f"{_cache_key(url_or_file)}_audio_{STT_BACKEND}_{stt_language}"
+            cache_key_str = f"{_cache_key(url_or_file)}_audio_{get_backend('stt')}_{stt_language}"
             source_file = str(job_dir / "source.mp4")  # Download video, extract audio later
             base_opts = {
                 'format': 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b',
@@ -2407,7 +2488,7 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
                 return f"❌ Gagal download: {last_err}", {}
         else:
             src_path = url_or_file.name if hasattr(url_or_file, 'name') else str(url_or_file)
-            cache_key_str = f"{_cache_key(src_path)}_audio_{STT_BACKEND}_{stt_language}"
+            cache_key_str = f"{_cache_key(src_path)}_audio_{get_backend('stt')}_{stt_language}"
             source_file = src_path
         
         if not source_file or not os.path.exists(source_file):

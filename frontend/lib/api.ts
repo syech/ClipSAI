@@ -5,6 +5,7 @@ export type Options = {
   content_types: string[];
   durations: string[];
   aspect_ratios: string[];
+  stt?: { backend: string; device?: string; model?: string };
   defaults: { duration: string; aspect_ratio: string; content_type: string };
 };
 
@@ -75,6 +76,40 @@ export type Clip = {
 export async function getOptions(): Promise<Options> {
   const res = await fetch("/api/options", { cache: "no-store" });
   if (!res.ok) throw new Error("Gagal memuat opsi");
+  return res.json();
+}
+
+// --- Setelan user (API key Groq, backend STT/LLM) — tersimpan per instalasi
+// --- di backend (settings_runtime.json) dan langsung aktif tanpa restart.
+export type AppSettings = {
+  stt_backend: string;
+  llm_backend: string;
+  groq_api_key_masked: string;
+  has_groq_key: boolean;
+  stt_status: { backend: string; device?: string; model?: string };
+  llm_status: { backend: string; note?: string };
+};
+
+export async function getSettings(): Promise<AppSettings> {
+  const res = await fetch("/api/settings", { cache: "no-store" });
+  if (!res.ok) throw new Error("Gagal memuat setelan");
+  return res.json();
+}
+
+export async function saveSettings(input: {
+  groq_api_key?: string;
+  stt_backend?: string;
+  llm_backend?: string;
+}): Promise<AppSettings> {
+  const res = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || "Gagal menyimpan setelan");
+  }
   return res.json();
 }
 

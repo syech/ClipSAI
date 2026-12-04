@@ -602,12 +602,65 @@ def get_options() -> Dict[str, Any]:
         "content_types": list(clipsai.CONTENT_PROFILES.keys()),
         "durations": list(clipsai.DURATION_PRESETS.keys()),
         "aspect_ratios": list(clipsai.ASPECT_RATIOS.keys()),
+        "stt": clipsai.stt_status(),
+        "llm": clipsai.llm_status(),
         "defaults": {
             "duration": clipsai.DEFAULT_DURATION_PRESET,
             "aspect_ratio": clipsai.DEFAULT_ASPECT_RATIO,
             "content_type": "Lainnya",
         },
     }
+
+
+def _mask_key(key: Optional[str]) -> str:
+    """Tampilkan hanya 4 karakter terakhir — key penuh tidak pernah dikirim
+    ke frontend."""
+    return f"…{key[-4:]}" if key else ""
+
+
+class SettingsUpdate(BaseModel):
+    groq_api_key: Optional[str] = None
+    stt_backend: Optional[str] = None
+    llm_backend: Optional[str] = None
+
+
+@api.get("/settings")
+def get_settings() -> Dict[str, Any]:
+    """Setelan aktif untuk panel Settings: backend yang berlaku sekarang
+    (settings_runtime.json menang atas config.yaml) + status jalur STT/LLM."""
+    s = clipsai.load_runtime_settings()
+    return {
+        "stt_backend": s.get("stt_backend") or clipsai.STT_BACKEND,
+        "llm_backend": s.get("llm_backend") or clipsai.LLM_BACKEND,
+        "groq_api_key_masked": _mask_key(clipsai.get_groq_key()),
+        "has_groq_key": clipsai.has_groq(),
+        "stt_status": clipsai.stt_status(),
+        "llm_status": clipsai.llm_status(),
+    }
+
+
+@api.post("/settings")
+def update_settings(body: SettingsUpdate) -> Dict[str, Any]:
+    """Simpan setelan user — langsung aktif tanpa restart backend."""
+    payload: Dict[str, str] = {}
+    if body.groq_api_key:
+        payload["groq_api_key"] = body.groq_api_key.strip()
+    if body.stt_backend in ("whisper", "groq"):
+        payload["stt_backend"] = body.stt_backend
+    if body.llm_backend in ("groq", "ollama"):
+        payload["llm_backend"] = body.llm_backend
+    if not payload:
+        return get_settings()
+    # Tolak simpan bila backend groq diminta tapi tidak ada key mana pun.
+    preview = clipsai.load_runtime_settings()
+    preview.update(payload)
+    need_key = preview.get("stt_backend") == "groq" or preview.get("llm_backend") == "groq"
+    if need_key and not (preview.get("groq_api_key") or os.environ.get("GROQ_API_KEY")):
+        raise HTTPException(
+            400, "Backend 'groq' dipilih tapi API key kosong — isi API key Groq dulu."
+        )
+    clipsai.save_runtime_settings(payload)
+    return get_settings()
 
 
 class CreateJobBody(BaseModel):

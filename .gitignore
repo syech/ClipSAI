@@ -4,6 +4,8 @@
 .env.*
 # ...kecuali template contoh (tidak berisi rahasia) — harus tetap di-commit.
 !.env.example
+# Setelan user (API key Groq, backend pilihan) — per instalasi, bukan di-git.
+settings_runtime.json
 
 # --- Output & data hasil generate (besar, tidak perlu di-track) ---
 output_clips/
