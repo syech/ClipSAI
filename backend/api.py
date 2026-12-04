@@ -468,7 +468,7 @@ def _on_startup() -> None:
     _cleanup_unsaved()    # sapu yang kadaluarsa saat boot
     # Reset semaphore yang mungkin terkunci pekerja mati tadi (crash/reload).
     # Tanpa ini, slot tetap "dipakai" dan job baru gagal (429) selamanya.
-    clipsai._job_slot = clipsai._JobSlot(MAX_CONCURRENT_JOBS)
+    clipsai._job_slot = clipsai._JobSlot(clipsai.MAX_CONCURRENT_JOBS)
     threading.Thread(target=_cleanup_loop, daemon=True, name="cleanup").start()
     threading.Thread(target=_watchdog_loop, daemon=True, name="watchdog").start()
 

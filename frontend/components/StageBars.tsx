@@ -15,10 +15,19 @@ export const STAGES: Stage[] = [
   { label: "Face tracking & render", from: 80, to: 100 },
 ];
 
-export default function StageBars({ percent }: { percent: number }) {
+// Rentang audio mengikuti progress() di process_audio_pipeline (app.py).
+export const AUDIO_STAGES: Stage[] = [
+  { label: "Menyiapkan & mengekstrak audio", from: 0, to: 20 },
+  { label: "Membersihkan audio (noise & filler)", from: 20, to: 40 },
+  { label: "Transkripsi audio", from: 40, to: 60 },
+  { label: "AI mencari momen viral", from: 60, to: 80 },
+  { label: "Memotong klip audio", from: 80, to: 100 },
+];
+
+export default function StageBars({ percent, stages = STAGES }: { percent: number; stages?: Stage[] }) {
   return (
     <div className="space-y-2.5">
-      {STAGES.map((s, i) => {
+      {stages.map((s, i) => {
         const span = s.to - s.from;
         const fill = Math.max(0, Math.min(1, (percent - s.from) / span));
         const done = percent >= s.to;

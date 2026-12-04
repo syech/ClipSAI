@@ -7,11 +7,19 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import CircularProgress from "@/components/CircularProgress";
-import StageBars from "@/components/StageBars";
+import StageBars, { AUDIO_STAGES, STAGES } from "@/components/StageBars";
 import Stepper from "@/components/Stepper";
 import { streamUrl } from "@/lib/api";
 
 type LogLine = { text: string; ts: string };
+
+// Warna baris log berdasarkan tingkat (error/warning/sukses/informasi).
+function lineClass(t: string): string {
+  if (t.startsWith("❌") || /gagal|error/i.test(t)) return "text-red-300";
+  if (t.startsWith("⚠")) return "text-amber-300";
+  if (t.startsWith("✅")) return "text-emerald-300";
+  return "text-white/70";
+}
 
 export default function ProcessPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -61,7 +69,7 @@ export default function ProcessPage() {
         if (ev.log) {
           setLogs((prev) => [
             ...prev,
-            { text: ev.log, ts: new Date().toLocaleTimeString() },
+            { text: ev.log, ts: new Date().toLocaleTimeString("id-ID", { hour12: false }) },
           ]);
         }
       } else if (ev.type === "done") {
@@ -106,7 +114,7 @@ export default function ProcessPage() {
               <p className="mt-5 max-w-[260px] text-center text-sm text-white/70">{desc}</p>
             </div>
             <div className="w-full flex-1">
-              <StageBars percent={percent} />
+              <StageBars percent={percent} stages={isAudioJob ? AUDIO_STAGES : STAGES} />
             </div>
           </div>
         </section>
@@ -136,9 +144,15 @@ export default function ProcessPage() {
                 logOpen ? "rotate-90" : "",
               ].join(" ")}
             />
-            Debug Log
+            Log Proses
+            {!error && percent < 100 && (
+              <span className="flex items-center gap-1 text-[10px] normal-case tracking-normal text-brand-to">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-to" />
+                live
+              </span>
+            )}
             {logs.length > 0 && (
-              <span className="ml-1 rounded-full bg-ink-700 px-2 py-0.5 text-[10px] tabular-nums text-white/40">
+              <span className="ml-auto rounded-full bg-ink-700 px-2 py-0.5 text-[10px] tabular-nums text-white/40">
                 {logs.length}
               </span>
             )}
@@ -150,8 +164,8 @@ export default function ProcessPage() {
               ) : (
                 logs.map((l, i) => (
                   <div key={i} className="flex gap-2">
-                    <span className="shrink-0 text-white/25">{l.ts}</span>
-                    <span className="text-emerald-300/80">{l.text}</span>
+                    <span className="shrink-0 tabular-nums text-white/25">{l.ts}</span>
+                    <span className={lineClass(l.text)}>{l.text}</span>
                   </div>
                 ))
               )}

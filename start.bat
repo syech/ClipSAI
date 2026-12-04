@@ -105,7 +105,7 @@ if not exist "node_modules" npm install
 cd ..
 echo.
 echo [INFO] Membuka Backend di window terpisah (port 8000)...
-start "" /min cmd /c "python -m uvicorn backend.api:api --port 8000 --reload"
+start "" cmd /c "python -m uvicorn backend.api:api --port 8000 --reload"
 echo [INFO] Menjalankan Frontend di window INI (port 3000)...
 echo [INFO] Tekan Ctrl+C untuk berhenti.
 echo.
