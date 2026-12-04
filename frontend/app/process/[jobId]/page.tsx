@@ -21,13 +21,34 @@ export default function ProcessPage() {
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(true);
+  const [isAudioJob, setIsAudioJob] = useState(false);
   const logEndRef = useRef<HTMLDivElement>(null);
+  // Ref supaya redirect tetap tahu jenis job walau SSE "done" datang duluan.
+  const isAudioRef = useRef(false);
+  // Janji resolusi jenis job — dipakai ulang saat event "done" supaya
+  // redirect tidak salah walau fetch status belum selesai.
+  const jobTypeRef = useRef<Promise<boolean> | null>(null);
+
+  // Check job type (audio vs video) untuk menentukan halaman tujuan.
+  useEffect(() => {
+    if (!jobId) return;
+    const p = fetch(`/api/jobs/${jobId}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((data) => {
+        const isAudio = Boolean(data.is_audio);
+        isAudioRef.current = isAudio;
+        setIsAudioJob(isAudio);
+        return isAudio;
+      })
+      .catch(() => false);
+    jobTypeRef.current = p;
+  }, [jobId]);
 
   useEffect(() => {
     if (!jobId) return;
     const es = new EventSource(streamUrl(jobId));
 
-    es.onmessage = (e) => {
+    es.onmessage = async (e) => {
       let ev: any;
       try {
         ev = JSON.parse(e.data);
@@ -46,8 +67,11 @@ export default function ProcessPage() {
       } else if (ev.type === "done") {
         es.close();
         setPercent(100);
+        // Tunggu jenis job pasti agar tidak salah halaman tujuan.
+        const isAudio = isAudioRef.current || (await jobTypeRef.current) || false;
         // Beri jeda singkat agar user lihat 100%, lalu ke Hasil.
-        setTimeout(() => router.push(`/results/${jobId}`), 700);
+        const targetPath = isAudio ? `/audio-results/${jobId}` : `/results/${jobId}`;
+        setTimeout(() => router.push(targetPath), 700);
       } else if (ev.type === "error") {
         es.close();
         setError(ev.error || "Pipeline gagal.");
@@ -62,7 +86,7 @@ export default function ProcessPage() {
     };
 
     return () => es.close();
-  }, [jobId, router]);
+  }, [jobId, router, isAudioJob]);
 
   // Auto-scroll log ke bawah.
   useEffect(() => {

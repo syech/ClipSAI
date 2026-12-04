@@ -8,6 +8,56 @@ export type Options = {
   defaults: { duration: string; aspect_ratio: string; content_type: string };
 };
 
+export type AudioClip = {
+  id: number;
+  title: string;
+  score: number;
+  reason: string;
+  caption: string;
+  start_time: number;
+  end_time: number;
+  duration: number;
+  audio_url: string;
+  available: boolean;
+  transcript: string;
+  transcript_file: string;
+};
+
+export type AudioJobResult = {
+  message: string;
+  master_audio: {
+    path: string;
+    url: string | null;
+    duration: number | null;
+    available: boolean;
+  };
+  full_transcript: string;
+  full_transcript_file: string;
+  word_timestamps_file: string | null;
+  auto_clips: AudioClip[];
+  project: Project;
+};
+
+export type TrimResult = {
+  path: string;
+  url: string;
+  transcript: string;
+  transcript_file: string;
+  start: number;
+  end: number;
+  duration: number;
+  source: string;
+};
+
+export type GenerateVideoResult = {
+  video_url: string;
+  filename: string;
+  clip_id: number;
+  title: string;
+  start_time: number;
+  end_time: number;
+};
+
 export type Clip = {
   id: number;
   title: string;
@@ -56,6 +106,71 @@ export async function createJob(input: CreateJobInput): Promise<{ job_id: string
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
     throw new Error(detail.detail || "Gagal memulai job");
+  }
+  return res.json();
+}
+
+export type CreateAudioJobInput = {
+  url?: string;
+  file?: File;
+  duration_mode?: string;
+  content_type?: string;
+  language?: Language;
+};
+
+export async function createAudioJob(input: CreateAudioJobInput): Promise<{ job_id: string }> {
+  const fd = new FormData();
+  if (input.url) fd.append("url", input.url);
+  if (input.file) fd.append("file", input.file);
+  if (input.duration_mode) fd.append("duration_mode", input.duration_mode);
+  if (input.content_type) fd.append("content_type", input.content_type);
+  if (input.language) fd.append("language", input.language);
+
+  const res = await fetch("/api/jobs/audio", { method: "POST", body: fd });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}));
+    throw new Error(detail.detail || "Gagal memulai audio job");
+  }
+  return res.json();
+}
+
+// Ambil hasil audio job.
+export async function getAudioJobResult(jobId: string): Promise<AudioJobResult> {
+  const res = await fetch(`/api/jobs/audio/${jobId}/result`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Gagal ambil hasil audio");
+  return res.json();
+}
+
+// Manual trim audio dari master atau auto clip.
+export async function trimAudio(
+  jobId: string,
+  body: { start: number; end: number; source: string; label?: string }
+): Promise<TrimResult> {
+  const res = await fetch(`/api/jobs/audio/${jobId}/trim`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}));
+    throw new Error(detail.detail || "Gagal memotong audio");
+  }
+  return res.json();
+}
+
+// Generate video on-demand dari auto clip audio.
+export async function generateVideoFromAudio(
+  jobId: string,
+  body: { clip_id: number; aspect_ratio?: string; speaker_mode?: SpeakerMode }
+): Promise<GenerateVideoResult> {
+  const res = await fetch(`/api/jobs/audio/${jobId}/generate-video`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}));
+    throw new Error(detail.detail || "Gagal generate video");
   }
   return res.json();
 }

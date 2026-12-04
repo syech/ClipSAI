@@ -79,3 +79,34 @@ ffmpeg:
   crf: 23                            # Kualitas: 18-28 (lower = better)
   audio_codec: "aac"
   audio_bitrate: "128k"
+
+audio_processing:
+  output_dir: "output_audio"
+  # Audio cleaning Tahap 1 (ffmpeg filters) — TANPA pergeseran waktu:
+  # afftdn: noise reduction, loudnorm: EBU R128 normalization, aformat: standarkan output.
+  # Penghapusan jeda/gap TIDAK di sini (silenceremove dihapus dari chain) —
+  # dilakukan Tahap 2 (silencedetect) supaya bisa ditulis time_map.json yang
+  # dipakai Generate Video agar tetap sinkron dengan video sumber.
+  cleaning_chain: "afftdn=nr=10:nf=-25, loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
+  # VAD settings for gap removal
+  vad_min_speech_duration: 0.1       # Minimum speech segment duration (seconds)
+  vad_min_silence_duration: 0.15     # Minimum silence to split segments (seconds)
+  vad_threshold_db: -35              # Energy threshold for silence detection (dB)
+  vad_merge_gap: 0.3                 # Merge speech segments if gap < this (seconds)
+  # Jeda lebih pendek dari ini (detik) TIDAK dihapus — jeda alami kalimat
+  # tetap enak didengar. Jeda >= 0.5s dipotong.
+  silence_remove_min_duration: 0.5
+  # Filler words to detect/remove (Indonesian + English common), per kata
+  # via word-level Whisper (best-effort, hanya jika STT backend lokal).
+  filler_words: ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
+  # Tahap 2 cleaning: hapus gap kosong + filler word.
+  # Master audio jadi time-bergeser vs source, TAPI aman: clean_audio_full
+  # menulis time_map.json dan generate_video_from_audio menerjemahkan
+  # timestamp master ke koordinat source sebelum memotong video.
+  enable_filler_removal: true
+  # Output format
+  output_format: "mp3"
+  output_bitrate: "192k"
+  # Auto clip duration preferences
+  auto_clip_min_duration: 30         # Minimum auto clip duration (seconds)
+  auto_clip_max_duration: 60         # Maximum auto clip duration (seconds)

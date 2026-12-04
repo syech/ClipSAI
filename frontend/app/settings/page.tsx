@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Rocket, Loader2, FileVideo, Link2, Languages } from "lucide-react";
-import { getOptions, createJob, type Options, type SpeakerMode, type Language } from "@/lib/api";
-import { getPendingUpload } from "@/lib/store";
+import { Rocket, Loader2, FileVideo, Link2, Languages, Music } from "lucide-react";
+import { getOptions, createJob, createAudioJob, type Options, type SpeakerMode, type Language } from "@/lib/api";
+import { getPendingUpload, type PendingUpload } from "@/lib/store";
 import Stepper from "@/components/Stepper";
 
 const SPEAKER_MODES: { value: SpeakerMode; label: string; desc: string }[] = [
@@ -22,7 +22,7 @@ const LANGUAGES: { value: Language; label: string; desc: string }[] = [
 export default function SettingsPage() {
   const router = useRouter();
   const [opts, setOpts] = useState<Options | null>(null);
-  const [pending, setPending] = useState<ReturnType<typeof getPendingUpload>>(null);
+  const [pending, setPending] = useState<PendingUpload | null>(null);
   const [contentType, setContentType] = useState("");
   const [duration, setDuration] = useState("");
   const [aspect, setAspect] = useState("");
@@ -55,16 +55,30 @@ export default function SettingsPage() {
     setBusy(true);
     setError(null);
     try {
-      const { job_id } = await createJob({
-        file: pending.file ?? undefined,
-        url: pending.url || undefined,
-        content_type: contentType,
-        duration_mode: duration,
-        aspect_ratio: aspect,
-        speaker_mode: speaker,
-        language: lang,
-      });
-      router.push(`/process/${job_id}`);
+      let job_id: string;
+      if (pending.mode === "audio") {
+        const res = await createAudioJob({
+          file: pending.file ?? undefined,
+          url: pending.url || undefined,
+          content_type: contentType,
+          duration_mode: duration,
+          language: lang,
+        });
+        job_id = res.job_id;
+        router.push(`/process/${job_id}`);
+      } else {
+        const res = await createJob({
+          file: pending.file ?? undefined,
+          url: pending.url || undefined,
+          content_type: contentType,
+          duration_mode: duration,
+          aspect_ratio: aspect,
+          speaker_mode: speaker,
+          language: lang,
+        });
+        job_id = res.job_id;
+        router.push(`/process/${job_id}`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gagal memulai");
       setBusy(false);
@@ -79,6 +93,8 @@ export default function SettingsPage() {
     );
   }
 
+  const isAudio = pending.mode === "audio";
+
   return (
     <main className="mx-auto max-w-4xl px-6 py-14">
       <Stepper active={1} />
@@ -86,7 +102,7 @@ export default function SettingsPage() {
       {/* Ringkasan sumber */}
       <div className="mb-8 flex items-center gap-3 rounded-xl border border-line bg-ink-800 px-4 py-3">
         {pending.file ? (
-          <FileVideo className="h-4 w-4 shrink-0 text-brand-to" />
+          isAudio ? <Music className="h-4 w-4 shrink-0 text-brand-to" /> : <FileVideo className="h-4 w-4 shrink-0 text-brand-to" />
         ) : (
           <Link2 className="h-4 w-4 shrink-0 text-brand-to" />
         )}
@@ -104,7 +120,7 @@ export default function SettingsPage() {
         <div className="space-y-8">
           <section>
             <h2 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-white/80">
-              <Languages className="h-4 w-4 text-brand-to" /> Bahasa Video
+              <Languages className="h-4 w-4 text-brand-to" /> Bahasa {isAudio ? "Audio" : "Video"}
             </h2>
             <div className="grid grid-cols-3 gap-3">
               {LANGUAGES.map((l) => (
@@ -124,7 +140,7 @@ export default function SettingsPage() {
               ))}
             </div>
             <p className="mt-2 text-[11px] text-white/30">
-              Bahasa lisan di video — dipakai untuk transkripsi (subtitle YouTube &amp; Whisper).
+              Bahasa lisan — dipakai untuk transkripsi (Whisper lokal / Groq).
             </p>
           </section>
 
@@ -177,59 +193,102 @@ export default function SettingsPage() {
           </section>
         </div>
 
-        {/* Kanan: Aspect Ratio + Layout Pembicara */}
-        <div className="space-y-8">
-          <section>
-            <h2 className="mb-3 text-sm font-semibold text-white/80">Aspect Ratio</h2>
-            <div className="grid grid-cols-2 gap-3">
-              {opts.aspect_ratios.map((ar) => (
-                <button
-                  key={ar}
-                  onClick={() => setAspect(ar)}
-                  className={[
-                    "rounded-xl border px-4 py-4 text-left text-sm transition",
-                    aspect === ar
-                      ? "border-brand-to bg-brand-to/10 text-white shadow-glow"
-                      : "border-line bg-ink-800 text-white/60 hover:border-white/20",
-                  ].join(" ")}
-                >
-                  {ar}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section>
-            <h2 className="mb-3 text-sm font-semibold text-white/80">Layout Pembicara</h2>
-            <div className="space-y-2">
-              {SPEAKER_MODES.map((m) => (
-                <button
-                  key={m.value}
-                  onClick={() => setSpeaker(m.value)}
-                  className={[
-                    "flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left transition",
-                    speaker === m.value
-                      ? "border-brand-to bg-brand-to/10 text-white"
-                      : "border-line bg-ink-800 text-white/60 hover:border-white/20",
-                  ].join(" ")}
-                >
-                  <span
+        {/* Kanan: Video options atau Audio info */}
+        {!isAudio && (
+          <div className="space-y-8">
+            <section>
+              <h2 className="mb-3 text-sm font-semibold text-white/80">Aspect Ratio</h2>
+              <div className="grid grid-cols-2 gap-3">
+                {opts.aspect_ratios.map((ar) => (
+                  <button
+                    key={ar}
+                    onClick={() => setAspect(ar)}
                     className={[
-                      "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 transition",
-                      speaker === m.value ? "border-brand-to" : "border-white/25",
+                      "rounded-xl border px-4 py-4 text-left text-sm transition",
+                      aspect === ar
+                        ? "border-brand-to bg-brand-to/10 text-white shadow-glow"
+                        : "border-line bg-ink-800 text-white/60 hover:border-white/20",
                     ].join(" ")}
                   >
-                    {speaker === m.value && <span className="h-2 w-2 rounded-full bg-brand-to" />}
-                  </span>
-                  <span>
-                    <span className="block text-sm font-medium">{m.label}</span>
-                    <span className="block text-xs text-white/40">{m.desc}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
+                    {ar}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section>
+              <h2 className="mb-3 text-sm font-semibold text-white/80">Layout Pembicara</h2>
+              <div className="space-y-2">
+                {SPEAKER_MODES.map((m) => (
+                  <button
+                    key={m.value}
+                    onClick={() => setSpeaker(m.value)}
+                    className={[
+                      "flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left transition",
+                      speaker === m.value
+                        ? "border-brand-to bg-brand-to/10 text-white"
+                        : "border-line bg-ink-800 text-white/60 hover:border-white/20",
+                    ].join(" ")}
+                  >
+                    <span
+                      className={[
+                        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 transition",
+                        speaker === m.value ? "border-brand-to" : "border-white/25",
+                      ].join(" ")}
+                    >
+                      {speaker === m.value && <span className="h-2 w-2 rounded-full bg-brand-to" />}
+                    </span>
+                    <span>
+                      <span className="block text-sm font-medium">{m.label}</span>
+                      <span className="block text-xs text-white/40">{m.desc}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {isAudio && (
+          <div className="space-y-8">
+            <section>
+              <div className="rounded-xl border border-brand-to/30 bg-brand-to/5 p-4 text-center">
+                <Music className="mx-auto mb-2 h-8 w-8 text-brand-to" />
+                <h2 className="mb-1 text-sm font-semibold text-white/80">Mode Audio</h2>
+                <p className="text-xs text-white/50">
+                  Output: Master Audio bersih + Transkrip penuh + Klip otomatis (30-60 detik)<br />
+                  Aspect ratio &amp; layout pembicara tidak berlaku untuk audio.
+                </p>
+              </div>
+            </section>
+            
+            <section>
+              <h2 className="mb-3 text-sm font-semibold text-white/80">Output Audio</h2>
+              <div className="space-y-2 text-sm text-white/70">
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
+                  <Music className="h-4 w-4 text-brand-to" />
+                  <span>Master Audio (Full Clear Audio)</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
+                  <Music className="h-4 w-4 text-brand-to" />
+                  <span>Transkrip Lengkap (word-level timestamps)</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
+                  <Music className="h-4 w-4 text-brand-to" />
+                  <span>Auto Clips (Viral Highlights 30-60s)</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
+                  <Music className="h-4 w-4 text-brand-to" />
+                  <span>Manual Trim (Master &amp; Auto Clips)</span>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-ink-800 px-3 py-2">
+                  <Music className="h-4 w-4 text-brand-to" />
+                  <span>On-Demand Video Generation</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
 
       {error && <p className="mt-6 text-sm text-red-400">{error}</p>}
@@ -246,7 +305,7 @@ export default function SettingsPage() {
           </>
         ) : (
           <>
-            <Rocket className="h-5 w-5" /> GENERATE VIRAL CLIPS
+            <Rocket className="h-5 w-5" /> {isAudio ? "GENERATE CLEAR AUDIO" : "GENERATE VIRAL CLIPS"}
           </>
         )}
       </button>

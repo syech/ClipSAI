@@ -2,8 +2,10 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { UploadCloud, Link2, ArrowRight } from "lucide-react";
+import { UploadCloud, Link2, ArrowRight, Music, Video } from "lucide-react";
 import { setPendingUpload } from "@/lib/store";
+
+type Mode = "video" | "audio";
 
 export default function UploadPage() {
   const router = useRouter();
@@ -12,6 +14,7 @@ export default function UploadPage() {
   const [url, setUrl] = useState("");
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("video");
 
   const onDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -26,7 +29,9 @@ export default function UploadPage() {
   function next() {
     setError(null);
     if (!file && !url.trim()) {
-      setError("Drop file video atau tempel YouTube URL dulu.");
+      setError(mode === "video" 
+        ? "Drop file video atau tempel YouTube URL dulu." 
+        : "Drop file audio/video atau tempel YouTube URL dulu.");
       return;
     }
     // Simpan pilihan, lalu lanjut ke Settings. Job baru dimulai di sana (Generate).
@@ -34,6 +39,7 @@ export default function UploadPage() {
       file: file ?? null,
       url: url.trim(),
       label: file ? file.name : url.trim(),
+      mode,
     });
     router.push("/settings");
   }
@@ -50,6 +56,34 @@ export default function UploadPage() {
           className="mt-3 text-xs text-white/40 underline-offset-2 transition hover:text-brand-to hover:underline"
         >
           Lihat project tersimpan
+        </button>
+      </div>
+
+      {/* Mode Selector */}
+      <div className="mb-6 w-full flex gap-3">
+        <button
+          onClick={() => setMode("video")}
+          className={[
+            "flex-1 flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium transition",
+            mode === "video"
+              ? "border-brand-to bg-brand-to/10 text-white shadow-glow"
+              : "border-line bg-ink-800 text-white/70 hover:border-white/20",
+          ].join(" ")}
+        >
+          <Video className="h-4 w-4" />
+          Video Clipper
+        </button>
+        <button
+          onClick={() => setMode("audio")}
+          className={[
+            "flex-1 flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium transition",
+            mode === "audio"
+              ? "border-brand-to bg-brand-to/10 text-white shadow-glow"
+              : "border-line bg-ink-800 text-white/70 hover:border-white/20",
+          ].join(" ")}
+        >
+          <Music className="h-4 w-4" />
+          Audio Mode
         </button>
       </div>
 
@@ -72,7 +106,7 @@ export default function UploadPage() {
         <input
           ref={inputRef}
           type="file"
-          accept="video/*"
+          accept={mode === "video" ? "video/*" : "audio/*,video/*"}
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -83,13 +117,17 @@ export default function UploadPage() {
           }}
         />
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-brand-to/10 text-brand-to shadow-glow">
-          <UploadCloud className="h-8 w-8" />
+          {mode === "video" ? <UploadCloud className="h-8 w-8" /> : <Music className="h-8 w-8" />}
         </div>
         <p className="text-base font-medium text-white/90">
-          {file ? file.name : "Drop a video file or paste YouTube URL"}
+          {file ? file.name : mode === "video" 
+            ? "Drop a video file or paste YouTube URL" 
+            : "Drop an audio/video file or paste YouTube URL"}
         </p>
         <p className="mt-1 text-xs text-white/35">
-          {file ? "Klik untuk ganti file" : "MP4, MOV, MKV — atau tempel link di bawah"}
+          {file ? "Klik untuk ganti file" : mode === "video" 
+            ? "MP4, MOV, MKV — atau tempel link di bawah" 
+            : "MP3, WAV, M4A, AAC, MP4 — atau tempel link di bawah"}
         </p>
       </div>
 

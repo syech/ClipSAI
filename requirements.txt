@@ -15,6 +15,11 @@ numpy
 yt-dlp
 webvtt-py                   # Parsing subtitle VTT dari YouTube
 
+# --- Audio processing ---
+# pyannote-audio for VAD (Voice Activity Detection) - optional, fallback to energy-based
+# pyannote-audio==3.1.1
+# huggingface-hub           # Required for pyannote-audio model download
+
 # --- STT (Speech-to-Text) ---
 faster-whisper              # Dipakai kalau stt_backend = "whisper" (lokal/GPU)
 

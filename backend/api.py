@@ -82,6 +82,8 @@ class Job:
     # Folder job di disk. Ditulis di meta.json saat job MULAI supaya job yang
     # mati di tengah proses (restart/crash) masih bisa ditemukan & ditandai.
     job_dir: Optional[str] = None
+    # Jenis job: "video" (klip video) atau "audio" (full clear audio + auto clips).
+    is_audio: bool = False
     # Denyut terakhir pipeline (detik epoch). Watchdog mencabut slot job yang
     # sudah lama tak berdenyut (macet/hang) supaya antrean tidak tersandera.
     last_heartbeat: float = field(default_factory=time.time)
@@ -156,8 +158,35 @@ def _save_meta(job: Job) -> None:
         "content_type": job.content_type,
         "aspect_ratio": job.aspect_ratio,
         "language": job.language,
+        "is_audio": job.is_audio,
         "job_dir": job.job_dir or (str(_job_dir(job)) if _job_dir(job) else None),
-        "clips": [
+    }
+    # Job audio & job video punya struktur hasil berbeda — jangan samakan.
+    if job.is_audio:
+        audio = (job.result or [{}])[0] if job.result else {}
+        meta["audio"] = {
+            "master_audio": audio.get("master_audio"),
+            "master_duration": audio.get("master_duration"),
+            "full_transcript_file": audio.get("full_transcript_file"),
+            "word_timestamps_file": audio.get("word_timestamps_file"),
+            "time_map_file": audio.get("time_map_file"),
+            "auto_clips": [
+                {
+                    "id": c.get("id"),
+                    "title": c.get("title", ""),
+                    "score": c.get("score", 0),
+                    "reason": c.get("reason", ""),
+                    "caption": c.get("caption", ""),
+                    "path": c.get("path"),
+                    "start_time": c.get("start_time"),
+                    "end_time": c.get("end_time"),
+                    "transcript_file": c.get("transcript_file"),
+                }
+                for c in (audio.get("auto_clips") or [])
+            ],
+        }
+    else:
+        meta["clips"] = [
             {
                 "id": c["id"],
                 "title": c.get("title", ""),
@@ -170,8 +199,7 @@ def _save_meta(job: Job) -> None:
                 "speaker_mode": c.get("speaker_mode"),
             }
             for c in (job.result or [])
-        ],
-    }
+        ]
     try:
         (d / "meta.json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -204,6 +232,7 @@ def _write_meta_early(job: Job) -> None:
                 "content_type": job.content_type,
                 "aspect_ratio": job.aspect_ratio,
                 "language": job.language,
+                "is_audio": job.is_audio,
                 "job_dir": str(d),
                 "clips": [],
             }, ensure_ascii=False, indent=2),
@@ -252,6 +281,7 @@ def _load_jobs() -> None:
             content_type=meta.get("content_type", "Lainnya"),
             aspect_ratio=meta.get("aspect_ratio"),
             language=meta.get("language", "id"),
+            is_audio=bool(meta.get("is_audio", False)),
             job_dir=meta.get("job_dir") or str(d),
             percent=100.0 if not interrupted else 0.0,
             finished=True,
@@ -280,26 +310,51 @@ def _load_jobs() -> None:
             except Exception:  # noqa: BLE001
                 pass
             try:
-                if not meta.get("clips") and Path(job.job_dir).is_dir():
+                has_output = bool(meta.get("clips") or meta.get("audio"))
+                if not has_output and Path(job.job_dir).is_dir():
                     shutil.rmtree(job.job_dir, ignore_errors=True)
             except Exception:  # noqa: BLE001
                 pass
             _save_meta(job)
-        job.result = [
-            {
-                "id": c["id"],
-                "title": c.get("title", ""),
-                "score": c.get("score", 0),
-                "reason": c.get("reason", ""),
-                "caption": c.get("caption", ""),
-                "video_url": f"/jobs/{job.id}/clips/{c['id']}/video",
-                "_path": str(d / c["filename"]),
-                "start_time": c.get("start_time"),
-                "end_time": c.get("end_time"),
-                "speaker_mode": c.get("speaker_mode"),
-            }
-            for c in meta.get("clips", [])
-        ]
+        if job.is_audio:
+            # Job audio: hasil disimpan di key "audio", bukan "clips".
+            audio = meta.get("audio") or {}
+            # Transkrip penuh dibaca ulang dari file — terlalu besar untuk meta.json.
+            transcript_text = None
+            tfile = audio.get("full_transcript_file")
+            if tfile and Path(tfile).is_file():
+                try:
+                    transcript_text = Path(tfile).read_text(encoding="utf-8")
+                except Exception:  # noqa: BLE001
+                    transcript_text = None
+            job.result = [{
+                "master_audio": audio.get("master_audio"),
+                "master_duration": audio.get("master_duration"),
+                "full_transcript": transcript_text,
+                "full_transcript_file": tfile,
+                "word_timestamps_file": audio.get("word_timestamps_file"),
+                "time_map_file": audio.get("time_map_file"),
+                "auto_clips": audio.get("auto_clips") or [],
+                "job_dir": str(job.job_dir),
+                "content_type": job.content_type,
+                "language": job.language,
+            }]
+        else:
+            job.result = [
+                {
+                    "id": c["id"],
+                    "title": c.get("title", ""),
+                    "score": c.get("score", 0),
+                    "reason": c.get("reason", ""),
+                    "caption": c.get("caption", ""),
+                    "video_url": f"/jobs/{job.id}/clips/{c['id']}/video",
+                    "_path": str(d / c["filename"]),
+                    "start_time": c.get("start_time"),
+                    "end_time": c.get("end_time"),
+                    "speaker_mode": c.get("speaker_mode"),
+                }
+                for c in meta.get("clips", [])
+            ]
         with _JOBS_LOCK:
             JOBS[job.id] = job
 
@@ -634,6 +689,7 @@ def job_status(job_id: str) -> Dict[str, Any]:
         "desc": job.desc,
         "message": job.message,
         "error": job.error,
+        "is_audio": job.is_audio,
     }
 
 
@@ -983,6 +1039,528 @@ def recut_clip(job_id: str, clip_id: int, body: RecutBody) -> Dict[str, Any]:
 
 def _sse(data: Dict[str, Any]) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+# ==========================================
+# AUDIO MODE ENDPOINTS
+# ==========================================
+
+class AudioJobBody(BaseModel):
+    url: Optional[str] = None
+    duration_mode: Optional[str] = None
+    content_type: str = "Lainnya"
+    language: str = "id"
+
+
+def _start_audio_job(source: str, duration_mode: str, content_type: str, language: str) -> str:
+    """Mulai audio pipeline job."""
+    auto_title = f"Audio {content_type} — {time.strftime('%d %b %Y %H:%M')}"
+    job = Job(
+        id=uuid.uuid4().hex[:12], title=auto_title,
+        content_type=content_type, language=language, is_audio=True,
+    )
+    job.job_dir = str(clipsai.JOBS_DIR / f"{time.strftime('%Y%m%d_%H%M')}_audio_{content_type}_{job.id}")
+    
+    if not clipsai._job_slot.acquire(job.id, timeout=1):
+        raise HTTPException(
+            status_code=429,
+            detail="Server sedang memproses job lain. Coba lagi sebentar.",
+        )
+    with _JOBS_LOCK:
+        JOBS[job.id] = job
+    _write_meta_early(job)
+    threading.Thread(
+        target=_run_audio_job,
+        args=(job, source, duration_mode, content_type, language),
+        daemon=True,
+    ).start()
+    return job.id
+
+
+def _run_audio_job(job: Job, source: str, duration_mode: str, content_type: str, language: str) -> None:
+    """Jalankan audio pipeline di thread terpisah."""
+    job.status = "running"
+    job.last_heartbeat = time.time()
+    bridge = _ProgressBridge(job)
+    
+    try:
+        message, result = clipsai.process_audio_pipeline(
+            source, duration_mode, content_type,
+            language=language, progress=bridge, job_id=job.id,
+        )
+        
+        if not result:
+            raise RuntimeError(message or "Audio pipeline tidak menghasilkan output.")
+        
+        # Serialize result for job storage
+        serialized = {
+            "master_audio": result.get("master_audio"),
+            "master_duration": result.get("master_duration"),
+            "full_transcript": result.get("full_transcript"),
+            "full_transcript_file": result.get("full_transcript_file"),
+            "word_timestamps_file": result.get("word_timestamps_file"),
+            "auto_clips": [
+                {k: v for k, v in c.items() if k not in ("transcript",)}  # transcript bisa besar
+                for c in result.get("auto_clips", [])
+            ],
+            "job_dir": result.get("job_dir"),
+            "content_type": result.get("content_type"),
+            "duration_mode": result.get("duration_mode"),
+            "language": result.get("language"),
+        }
+        
+        job.result = [serialized]  # Store as single-item list for compatibility
+        job.message = message
+        job.status = "done"
+        job.percent = 100.0
+        job.finished_at = time.time()
+        _save_meta(job)
+        job.emit({"type": "done", "message": message, "count": len(result.get("auto_clips", []))})
+        
+    except Exception as e:
+        job.error = str(e)
+        job.status = "error"
+        job.finished_at = time.time()
+        # Cleanup
+        try:
+            src_path = Path(source)
+            if src_path.is_file() and src_path.parent == UPLOAD_DIR:
+                src_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            d = _job_dir(job)
+            if d and d.is_dir():
+                shutil.rmtree(d, ignore_errors=True)
+        except Exception:
+            pass
+        _save_meta(job)
+        job.emit({"type": "error", "error": str(e)})
+    finally:
+        clipsai._job_slot.force_release(job.id)
+        job.finish()
+
+
+@api.post("/jobs/audio")
+async def create_audio_job(
+    url: Optional[str] = Form(None),
+    duration_mode: Optional[str] = Form(None),
+    content_type: str = Form("Lainnya"),
+    language: str = Form("id"),
+    file: Optional[UploadFile] = File(None),
+) -> Dict[str, str]:
+    """Mulai audio processing job. Terima URL atau file upload."""
+    duration_mode = duration_mode or clipsai.DEFAULT_DURATION_PRESET
+    language = (language or "id").lower()
+    if language not in ("id", "en", "ar"):
+        language = "id"
+    
+    source: Optional[str] = None
+    if file is not None:
+        suffix = Path(file.filename or "audio.mp3").suffix or ".mp3"
+        dest = UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+        with dest.open("wb") as f:
+            shutil.copyfileobj(file.file, f)
+        source = str(dest)
+    elif url:
+        source = url.strip()
+    
+    if not source:
+        raise HTTPException(status_code=400, detail="Butuh 'url' atau 'file'.")
+    
+    job_id = _start_audio_job(source, duration_mode, content_type, language)
+    return {"job_id": job_id}
+
+
+@api.get("/jobs/audio/{job_id}/result")
+def audio_job_result(job_id: str) -> Dict[str, Any]:
+    """Ambil hasil audio job."""
+    job = _get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    if job.status == "error":
+        raise HTTPException(status_code=500, detail=job.error or "Audio pipeline gagal.")
+    if job.status != "done":
+        raise HTTPException(status_code=409, detail=f"Job belum selesai (status: {job.status}).")
+    
+    result = job.result[0] if job.result else {}
+    
+    # Cek ketersediaan file
+    d = _job_dir(job)
+    master_audio = result.get("master_audio")
+    master_available = bool(master_audio and Path(master_audio).is_file())
+    
+    auto_clips = result.get("auto_clips", [])
+    for clip in auto_clips:
+        clip["audio_url"] = f"/jobs/audio/{job_id}/clips/{clip['id']}/audio"
+        clip["available"] = Path(clip["path"]).is_file() if clip.get("path") else False
+    
+    return {
+        "message": job.message,
+        "master_audio": {
+            "path": master_audio,
+            "url": f"/jobs/audio/{job_id}/master" if master_available else None,
+            "duration": result.get("master_duration"),
+            "available": master_available,
+        },
+        "full_transcript": result.get("full_transcript"),
+        "full_transcript_file": result.get("full_transcript_file"),
+        "word_timestamps_file": result.get("word_timestamps_file"),
+        "auto_clips": auto_clips,
+        "project": {
+            "id": job.id,
+            "title": job.title,
+            "saved": job.saved,
+            "created_at": job.created_at,
+        },
+    }
+
+
+@api.get("/jobs/audio/{job_id}/master")
+def serve_master_audio(job_id: str) -> FileResponse:
+    """Sajikan master audio file."""
+    job = _get_job(job_id)
+    if not job or not job.result:
+        raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
+    
+    result = job.result[0]
+    master_path = result.get("master_audio")
+    if not master_path or not Path(master_path).is_file():
+        raise HTTPException(status_code=404, detail="Master audio tidak ditemukan.")
+    
+    return FileResponse(str(master_path), media_type="audio/mpeg", filename="master_audio.mp3")
+
+
+@api.get("/jobs/audio/{job_id}/clips/{clip_id}/audio")
+def serve_clip_audio(job_id: str, clip_id: int) -> FileResponse:
+    """Sajikan auto clip audio file."""
+    job = _get_job(job_id)
+    if not job or not job.result:
+        raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
+    
+    result = job.result[0]
+    auto_clips = result.get("auto_clips", [])
+    clip = next((c for c in auto_clips if c.get("id") == clip_id), None)
+    if not clip or not clip.get("path") or not Path(clip["path"]).is_file():
+        raise HTTPException(status_code=404, detail="Klip audio tidak ditemukan.")
+    
+    filename = Path(clip["path"]).name
+    return FileResponse(str(clip["path"]), media_type="audio/mpeg", filename=filename)
+
+
+class AudioTrimBody(BaseModel):
+    # start/end dalam detik, RELATIF ke file sumber (master atau clip)
+    start: float
+    end: float
+    source: str = "master"  # "master" atau "clip_{id}"
+    label: Optional[str] = None  # Nama custom untuk output
+
+
+@api.post("/jobs/audio/{job_id}/trim")
+def trim_audio(job_id: str, body: AudioTrimBody) -> Dict[str, Any]:
+    """Potong audio manual dari master audio atau auto clip.
+    
+    - source="master": potong dari master_audio.mp3
+    - source="clip_N": potong dari auto clip ke-N
+    
+    Return path file hasil potongan."""
+    job = _get_job(job_id)
+    if not job or not job.result:
+        raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
+    
+    result = job.result[0]
+    d = _job_dir(job)
+    if not d:
+        raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
+    
+    # Tentukan file sumber
+    if body.source == "master":
+        source_path = result.get("master_audio")
+        source_label = "master"
+    elif body.source.startswith("clip_"):
+        clip_idx = int(body.source.split("_")[1])
+        auto_clips = result.get("auto_clips", [])
+        clip = next((c for c in auto_clips if c.get("id") == clip_idx), None)
+        if not clip:
+            raise HTTPException(status_code=404, detail=f"Clip {clip_idx} tidak ditemukan.")
+        source_path = clip.get("path")
+        source_label = f"clip_{clip_idx}"
+    else:
+        raise HTTPException(status_code=400, detail="Source tidak valid. Gunakan 'master' atau 'clip_N'.")
+    
+    if not source_path or not Path(source_path).is_file():
+        raise HTTPException(status_code=404, detail="File audio sumber tidak ditemukan.")
+    
+    start, end = body.start, body.end
+    if start < 0 or end <= start:
+        raise HTTPException(status_code=400, detail="Rentang trim tidak valid (0 ≤ start < end).")
+    
+    dur = clipsai.get_video_duration(source_path)
+    if dur and start >= dur:
+        raise HTTPException(status_code=400, detail=f"start ({start:.1f}s) melebihi durasi ({dur:.1f}s).")
+    if dur and end > dur + 0.5:
+        raise HTTPException(status_code=400, detail=f"end ({end:.1f}s) melebihi durasi ({dur:.1f}s).")
+    
+    # Output path
+    trim_dir = d / "manual_trims"
+    trim_dir.mkdir(exist_ok=True)
+    
+    label = body.label or f"trim_{int(time.time())}"
+    safe_label = "".join(c for c in label if c.isalnum() or c in "._- ")[:50]
+    out_path = trim_dir / f"{source_label}_{safe_label}.mp3"
+    
+    try:
+        subprocess.run([
+            "ffmpeg", "-y", "-ss", str(start), "-i", str(source_path),
+            "-to", str(end - start),
+            "-c:a", "libmp3lame", "-b:a", "192k",
+            str(out_path)
+        ], capture_output=True, check=True, timeout=60)
+        
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise HTTPException(status_code=500, detail="Trim gagal (output kosong).")
+        
+        # Generate transcript untuk potongan ini
+        transcript = ""
+        full_transcript = result.get("full_transcript", "")
+        if full_transcript:
+            if body.source == "master":
+                transcript = clipsai._extract_transcript_segment(full_transcript, start, end)
+            elif body.source.startswith("clip_"):
+                clip_idx = int(body.source.split("_")[1])
+                auto_clips = result.get("auto_clips", [])
+                clip = next((c for c in auto_clips if c.get("id") == clip_idx), None)
+                if clip:
+                    clip_start = clip.get("start_time", 0.0)
+                    # Transcript segment needs master timeline absolute times
+                    transcript = clipsai._extract_transcript_segment(
+                        full_transcript, clip_start + start, clip_start + end
+                    )
+        
+        transcript_path = out_path.with_suffix(".txt")
+        transcript_path.write_text(transcript, encoding='utf-8')
+        
+        return {
+            "path": str(out_path),
+            "url": f"/jobs/audio/{job_id}/trim/{out_path.name}",
+            "transcript": transcript,
+            "transcript_file": str(transcript_path),
+            "start": start,
+            "end": end,
+            "duration": end - start,
+            "source": body.source,
+        }
+        
+    except subprocess.CalledProcessError as e:
+        stderr = (e.stderr or b"").decode("utf-8", "ignore")[-500:]
+        raise HTTPException(status_code=500, detail=f"ffmpeg gagal: {stderr}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="ffmpeg timeout (>60s).")
+
+
+@api.get("/jobs/audio/{job_id}/trim/{filename}")
+def serve_trimmed_audio(job_id: str, filename: str) -> FileResponse:
+    """Sajikan file audio hasil trim manual."""
+    job = _get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    
+    d = _job_dir(job)
+    if not d:
+        raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
+    
+    file_path = d / "manual_trims" / filename
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File tidak ditemukan.")
+    
+    return FileResponse(str(file_path), media_type="audio/mpeg", filename=filename)
+
+
+class GenerateVideoBody(BaseModel):
+    clip_id: int  # ID dari auto_clips
+    aspect_ratio: Optional[str] = None
+    speaker_mode: str = "auto"
+
+
+def _load_time_map_intervals(path: str) -> Optional[List[list]]:
+    """Baca time_map.json (hasil clean_audio_full).
+
+    Return list interval [[start, end], ...] dalam koordinat source,
+    atau None bila file hilang/invalid/identitas (artinya: tak ada
+    pergeseran, timestamp master == source).
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        ivs = data.get("intervals") if isinstance(data, dict) else data
+        if not isinstance(ivs, list) or not ivs:
+            return None
+        clean: List[list] = []
+        for iv in ivs:
+            if isinstance(iv, (list, tuple)) and len(iv) == 2:
+                s, e = float(iv[0]), float(iv[1])
+                if e > s:
+                    clean.append([s, e])
+        return clean or None
+    except Exception:  # noqa: BLE001 — file corrupt = treat sebagai identitas
+        return None
+
+
+def _master_to_source_time(intervals: List[list], t: float) -> float:
+    """Terjemahkan waktu master `t` ke koordinat source.
+
+    Master adalah concat interval-interval source; t berjalan sekuensial
+    melewati durasi kumulatif interval. t di luar total durasi master →
+    dikembalikan apa adanya (clamp di ffmpeg).
+    """
+    pos = 0.0
+    for s, e in intervals:
+        length = e - s
+        if t <= pos + length:
+            return s + max(0.0, t - pos)
+        pos += length
+    return t
+
+
+@api.post("/jobs/audio/{job_id}/generate-video")
+def generate_video_from_audio(job_id: str, body: GenerateVideoBody) -> Dict[str, Any]:
+    """Generate video on-demand dari auto clip audio.
+    
+    Mengambil rentang waktu dari auto clip, potong dari source.mp4 video asli,
+    lalu render dengan face tracking."""
+    job = _get_job(job_id)
+    if not job or not job.result:
+        raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
+    
+    result = job.result[0]
+    auto_clips = result.get("auto_clips", [])
+    clip = next((c for c in auto_clips if c.get("id") == body.clip_id), None)
+    if not clip:
+        raise HTTPException(status_code=404, detail=f"Clip {body.clip_id} tidak ditemukan.")
+    
+    # Butuh source.mp4 video asli
+    d = _job_dir(job)
+    if not d:
+        raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
+    
+    source_video = d / "source.mp4"
+    if not source_video.is_file():
+        raise HTTPException(
+            status_code=409,
+            detail="Video sumber (source.mp4) tidak tersedia. Hanya bisa generate video jika job asal dari URL/video file.",
+        )
+    
+    start_time = clip.get("start_time")
+    end_time = clip.get("end_time")
+    if start_time is None or end_time is None:
+        raise HTTPException(status_code=400, detail="Clip tidak memiliki timestamp.")
+    
+    # Timestamp clip ada di timeline MASTER (sudah tanpa gap bila cleaning
+    # Tahap 2 aktif). Potong source.mp4 dengan terjemahan ke koordinat
+    # source lewat time_map.json (jika tak ada → identitas = tak bergeser).
+    time_map_file = result.get("time_map_file") or str(d / "time_map.json")
+    intervals = _load_time_map_intervals(time_map_file)
+    cut_start, cut_end = float(start_time), float(end_time)
+    if intervals:
+        cut_start = _master_to_source_time(intervals, cut_start)
+        cut_end = _master_to_source_time(intervals, cut_end)
+        if cut_end - cut_start < 1.0:
+            # Terjemahan menghasilkan rentang aneh (mis. clip di luar total
+            # durasi master) — pakai durasi clip sebagai fallback.
+            cut_end = cut_start + (float(end_time) - float(start_time))
+    
+    # Aspect ratio
+    aspect_ratio = body.aspect_ratio or job.aspect_ratio or clipsai.DEFAULT_ASPECT_RATIO
+    target_w, target_h = clipsai.ASPECT_RATIOS.get(
+        aspect_ratio, clipsai.ASPECT_RATIOS[clipsai.DEFAULT_ASPECT_RATIO]
+    )
+    
+    # Profile untuk face tracking params
+    profile = clipsai.CONTENT_PROFILES.get(
+        job.content_type, clipsai.CONTENT_PROFILES["Lainnya"]
+    )
+    
+    # Output path
+    video_dir = d / "generated_videos"
+    video_dir.mkdir(exist_ok=True)
+    out_filename = f"clip_{body.clip_id}_video_{int(time.time())}.mp4"
+    out_path = video_dir / out_filename
+    
+    # Cut raw clip dari source video
+    with tempfile.TemporaryDirectory(dir=str(d)) as tmp_dir:
+        raw_path = Path(tmp_dir) / "raw.mp4"
+        try:
+            encoder = clipsai.get_video_encoder()
+            subprocess.run([
+                "ffmpeg", "-y", "-ss", str(cut_start), "-i", str(source_video),
+                "-to", str(cut_end - cut_start),
+                "-c:v", encoder, "-preset", "fast" if encoder == "libx264" else "p4",
+                "-c:a", "aac", str(raw_path)
+            ], capture_output=True, check=True, timeout=300)
+        except subprocess.CalledProcessError as e:
+            stderr = (e.stderr or b"").decode("utf-8", "ignore")[-500:]
+            raise HTTPException(status_code=500, detail=f"Potong video gagal: {stderr}")
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=500, detail="Potong video timeout.")
+        
+        # Render dengan face tracking
+        from clipsai.active_speaker import render_clip, render_lock
+        
+        with render_lock:
+            ok = render_clip(
+                str(raw_path), str(out_path), mode=body.speaker_mode,
+                face_interval=profile["face_interval"],
+                smoothing=profile["smoothing"],
+                target_w=target_w, target_h=target_h,
+            )
+    
+    if not ok or not out_path.is_file():
+        raise HTTPException(status_code=500, detail="Render video gagal.")
+    
+    return {
+        "video_url": f"/jobs/audio/{job_id}/generated-video/{out_filename}",
+        "filename": out_filename,
+        "clip_id": body.clip_id,
+        "title": clip.get("title"),
+        "start_time": start_time,
+        "end_time": end_time,
+        # Koordinat sumber (post time-map) — dipakai bila perlu memotong ulang
+        # source.mp4 manual di luar endpoint ini.
+        "source_start_time": cut_start,
+        "source_end_time": cut_end,
+    }
+
+
+@api.get("/jobs/audio/{job_id}/generated-video/{filename}")
+def serve_generated_video(job_id: str, filename: str) -> FileResponse:
+    """Sajikan video hasil generate on-demand."""
+    job = _get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    
+    d = _job_dir(job)
+    if not d:
+        raise HTTPException(status_code=404, detail="Folder job tidak ditemukan.")
+    
+    file_path = d / "generated_videos" / filename
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Video tidak ditemukan.")
+    
+    return FileResponse(str(file_path), media_type="video/mp4", filename=filename)
+
+
+@api.get("/jobs/audio/{job_id}/word-timestamps")
+def serve_word_timestamps(job_id: str):
+    """Sajikan word timestamps JSON untuk waveform sync."""
+    job = _get_job(job_id)
+    if not job or not job.result:
+        raise HTTPException(status_code=404, detail="Job/hasil tidak ditemukan.")
+    
+    result = job.result[0]
+    wt_file = result.get("word_timestamps_file")
+    if not wt_file or not Path(wt_file).is_file():
+        raise HTTPException(status_code=404, detail="Word timestamps tidak ditemukan.")
+    
+    return FileResponse(str(wt_file), media_type="application/json", filename="word_timestamps.json")
 
 
 @api.get("/health")

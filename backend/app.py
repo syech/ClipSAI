@@ -95,6 +95,13 @@ import ollama
 from pydantic import BaseModel, Field
 import yt_dlp
 
+# Audio processing imports
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
+
 # ==========================================
 # 1. LOGGING
 # ==========================================
@@ -232,6 +239,32 @@ CACHE_DIR.mkdir(exist_ok=True)
 JOBS_DIR = OUTPUT_DIR / "clips"
 JOBS_DIR.mkdir(exist_ok=True)
 RESULTS_FILE = OUTPUT_DIR / "_last_results.json"
+
+# --- Audio Processing Config ---
+AUDIO_OUTPUT_DIR = PROJECT_ROOT / config.get('audio_processing', {}).get('output_dir', 'output_audio')
+AUDIO_OUTPUT_DIR.mkdir(exist_ok=True, parents=True)
+AUDIO_CLEANING_CHAIN = config.get('audio_processing', {}).get('cleaning_chain', 
+    "afftdn=nr=10:nf=-25, loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo"
+)
+# Tahap 1 = chain di atas (denoise + normalisasi, TANPA pergeseran waktu).
+# Tahap 2 (enable_filler_removal) = hapus gap/jeda + filler word ("eee", "aaa")
+# via silencedetect + word-level Whisper, lalu concat. Time base master BERGESER
+# vs source — aman karena clean_audio_full menulis time_map.json (interval yang
+# dipertahankan, koordinat source) dan generate_video_from_audio pakai peta itu.
+AUDIO_ENABLE_FILLER_REMOVAL = config.get('audio_processing', {}).get('enable_filler_removal', True)
+VAD_MIN_SPEECH_DURATION = config.get('audio_processing', {}).get('vad_min_speech_duration', 0.1)
+VAD_MIN_SILENCE_DURATION = config.get('audio_processing', {}).get('vad_min_silence_duration', 0.15)
+VAD_THRESHOLD_DB = config.get('audio_processing', {}).get('vad_threshold_db', -35)
+VAD_MERGE_GAP = config.get('audio_processing', {}).get('vad_merge_gap', 0.3)
+# Jeda lebih pendek dari ini TIDAK dihapus (jeda alami kalimat tetap enak didengar).
+SILENCE_REMOVE_MIN_DURATION = config.get('audio_processing', {}).get('silence_remove_min_duration', 0.5)
+FILLER_WORDS = {str(w).lower() for w in config.get('audio_processing', {}).get(
+    'filler_words', ["eee", "ee", "aaa", "aa", "uh", "uhm", "ah", "eh", "hmm", "uhh", "umm", "err"]
+)}
+AUDIO_OUTPUT_FORMAT = config.get('audio_processing', {}).get('output_format', 'mp3')
+AUDIO_OUTPUT_BITRATE = config.get('audio_processing', {}).get('output_bitrate', '192k')
+AUTO_CLIP_MIN_DURATION = config.get('audio_processing', {}).get('auto_clip_min_duration', 30)
+AUTO_CLIP_MAX_DURATION = config.get('audio_processing', {}).get('auto_clip_max_duration', 60)
 
 # ==========================================
 # 3. CONTENT PROFILES & DURATION PRESETS
@@ -563,6 +596,501 @@ def _vtt_time_to_seconds(time_str: str) -> float:
         m, s = parts
         return float(m) * 60 + float(s)
     return float(time_str)
+
+
+# ==========================================
+# 6b. AUDIO PROCESSING (Full Clear Audio + VAD Filler Removal)
+# ==========================================
+def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
+                     time_map_path: Optional[str] = None,
+                     language: Optional[str] = None) -> bool:
+    """
+    Bersihkan audio penuh (full duration) dalam 2 tahap:
+    1. Denoise (afftdn) + normalisasi loudness (loudnorm) — TANPA pergeseran
+       waktu, jadi timeline source == timeline stage1.
+    2. Bila enable_filler_removal: hapus gap kosong (silencedetect) + filler
+       word ("eee", "aaa", "uh") via word-level faster-whisper, lalu concat
+       segmen yang tersisa -> master audio (time-bergeser). time_map.json
+       (interval dipertahankan, koordinat source) ditulis beriringan agar
+       Generate Video bisa menerjemahkan ulang timestamp master -> source.
+       Bila nonaktif, ditulis peta identitas ([[0, dur]]) agar downstream
+       selalu bisa mengandalkan peta.
+
+    Return True jika berhasil.
+    """
+    import tempfile
+
+    log_prefix = f"[{job_id}] " if job_id else ""
+    logger.info(f"{log_prefix}Memulai audio cleaning: {input_path} -> {output_path}")
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp1:
+        temp_stage1 = tmp1.name
+
+    # Tahap 1: denoise + normalisasi (tanpa silenceremove -> tak ada pergeseran)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", input_path,
+             "-af", AUDIO_CLEANING_CHAIN,
+             "-c:a", "pcm_s16le", temp_stage1],
+            capture_output=True, check=True, timeout=600,
+        )
+    except subprocess.CalledProcessError as e:
+        logger.error(f"{log_prefix}Tahap 1 gagal: {(e.stderr or b'').decode('utf-8', 'ignore')[-300:]}")
+        _cleanup_file(temp_stage1)
+        return False
+    except Exception as e:
+        logger.error(f"{log_prefix}Tahap 1 error: {e}")
+        _cleanup_file(temp_stage1)
+        return False
+
+    source_dur = get_video_duration(temp_stage1) or 0.0
+
+    if not AUDIO_ENABLE_FILLER_REMOVAL:
+        # Tanpa pemotongan: cukup re-encode stage1 ke format output.
+        ok = _reencode_to_output(temp_stage1, output_path, job_id)
+        _write_time_map(time_map_path, source_dur, identity=True)
+        _cleanup_file(temp_stage1)
+        return ok
+
+    # Tahap 2a: gap kosong — jeda >= SILENCE_REMOVE_MIN_DURATION dipotong
+    kept = _detect_kept_speech_segments(temp_stage1, source_dur, log_prefix)
+
+    # Tahap 2b: filler word (best-effort; hanya jika model Whisper sudah termuat)
+    filler_intervals = _detect_filler_intervals(temp_stage1, language, log_prefix, source_dur)
+    if filler_intervals:
+        kept = _subtract_intervals(kept, filler_intervals)
+
+    # Gabungkan potongan yang terlalu rapat, buang segmen sisa < 50 ms
+    kept = _merge_close_segments(kept, VAD_MERGE_GAP)
+    kept = [(max(0.0, s), min(source_dur, e)) for s, e in kept if (e - s) > 0.05]
+
+    if not kept:
+        logger.warning(f"{log_prefix}Tidak ada speech terdeteksi — pakai stage1 tanpa potongan.")
+        ok = _reencode_to_output(temp_stage1, output_path, job_id)
+        _write_time_map(time_map_path, source_dur, identity=True)
+        _cleanup_file(temp_stage1)
+        return ok
+
+    ok = _concat_speech_segments(temp_stage1, output_path, kept, job_id)
+    if not ok:
+        # Fallback: pipeline jangan mati — master jadi stage1 utuh (peta identitas).
+        logger.warning(f"{log_prefix}Concat gagal, fallback ke stage1 tanpa potongan.")
+        ok = _reencode_to_output(temp_stage1, output_path, job_id)
+        _write_time_map(time_map_path, source_dur, identity=True)
+        _cleanup_file(temp_stage1)
+        return ok
+
+    master_dur = sum(e - s for s, e in kept)
+    _write_time_map(time_map_path, source_dur, intervals=kept, master_duration=master_dur)
+    _cleanup_file(temp_stage1)
+    logger.info(
+        f"{log_prefix}Audio cleaning selesai: {len(kept)} segmen, "
+        f"source {source_dur:.1f}s -> master {master_dur:.1f}s"
+    )
+    return True
+
+
+def _cleanup_file(path: str) -> None:
+    """Hapus file temp bila masih ada."""
+    if path and os.path.exists(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _reencode_to_output(input_path: str, output_path: str, job_id: str = "") -> bool:
+    """Re-encode wav stage1 ke format output (mp3) tanpa pemotongan waktu."""
+    log_prefix = f"[{job_id}] " if job_id else ""
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", input_path,
+             "-c:a", "libmp3lame", "-b:a", AUDIO_OUTPUT_BITRATE, output_path],
+            capture_output=True, check=True, timeout=300,
+        )
+        return True
+    except Exception as e:
+        logger.error(f"{log_prefix}Re-encode gagal: {e}; fallback copy file mentah.")
+        shutil.copy2(input_path, output_path)
+        return False
+
+
+def _detect_kept_speech_segments(audio_path: str, total_dur: float,
+                                 log_prefix: str = "") -> List[Tuple[float, float]]:
+    """Deteksi segmen speech via ffmpeg silencedetect (komplemen dari jeda).
+
+    Jeda lebih pendek dari SILENCE_REMOVE_MIN_DURATION TIDAK dipotong (jeda
+    alami antar-kalimat tetap enak didengar). Mengembalikan segmen yang
+    menutupi penuh [0, total_dur]; total_dur==0 -> segmen kosong.
+    """
+    if not total_dur:
+        return []
+
+    cmd = [
+        "ffmpeg", "-i", audio_path,
+        "-af", f"silencedetect=noise={VAD_THRESHOLD_DB}dB:d={SILENCE_REMOVE_MIN_DURATION}",
+        "-f", "null", "-",
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except Exception as e:
+        logger.warning(f"{log_prefix}silencedetect gagal: {e}; gap removal dilewati.")
+        return [(0.0, total_dur)]
+
+    # Parse stderr: "silence_start: X" berpasangan dengan "silence_end: Y".
+    # start tanpa end berarti jeda berlanjut sampai akhir file.
+    silences: List[Tuple[float, float]] = []
+    open_start: Optional[float] = None
+    for line in result.stderr.splitlines():
+        m_start = re.search(r"silence_start:\s*([\d.]+)", line)
+        m_end = re.search(r"silence_end:\s*([\d.]+)", line)
+        if m_start:
+            if open_start is not None:
+                silences.append((open_start, total_dur))
+            open_start = float(m_start.group(1))
+        elif m_end and open_start is not None:
+            silences.append((open_start, float(m_end.group(1))))
+            open_start = None
+    if open_start is not None:
+        silences.append((open_start, total_dur))
+
+    # Komplemen: kept = [0, total_dur] dikurangi semua jeda.
+    kept: List[Tuple[float, float]] = []
+    cursor = 0.0
+    for s, e in silences:
+        s, e = max(0.0, s), min(total_dur, e)
+        if s > cursor:
+            kept.append((cursor, s))
+        cursor = max(cursor, e)
+    if cursor < total_dur:
+        kept.append((cursor, total_dur))
+
+    logger.info(
+        f"{log_prefix}silencedetect: {len(silences)} jeda >={SILENCE_REMOVE_MIN_DURATION}s "
+        f"dipotong -> {len(kept)} segmen speech."
+    )
+    return kept or [(0.0, total_dur)]
+
+
+def _detect_filler_intervals(audio_path: str, language: Optional[str],
+                             log_prefix: str = "", total_dur: float = 0.0) -> List[Tuple[float, float]]:
+    """Deteksi filler word ("eee", "aaa", "uh", ...) per kata via faster-whisper.
+
+    Best-effort: hanya dipakai jika model Whisper sudah termuat (STT backend
+    lokal). Gagal/dimatikan -> [] (tetap lanjut dengan gap removal saja).
+    Proteksi: bila total penghapusan > 35% durasi, curigai transkripsi salah
+    dan seluruh filler removal di-skip supaya tak kepotong berlebihan.
+    """
+    global whisper_model
+    if not FILLER_WORDS or whisper_model is None:
+        return []
+    try:
+        with _whisper_lock:
+            segments, _info = whisper_model.transcribe(
+                audio_path,
+                beam_size=1,
+                language=language or None,
+                word_timestamps=True,
+                vad_filter=False,
+            )
+
+        intervals: List[Tuple[float, float]] = []
+        for seg in segments:
+            for w in (getattr(seg, "words", None) or []):
+                token = re.sub(r"[^a-z0-9']", "", (w.word or "").strip().lower())
+                if not token or token not in FILLER_WORDS:
+                    continue
+                s = max(0.0, w.start - 0.05)
+                e = min(w.end + 0.05, total_dur if total_dur else w.end + 0.05)
+                intervals.append((s, e))
+
+        total_cut = sum(e - s for s, e in intervals)
+        if total_dur and total_cut > 0.35 * total_dur:
+            logger.warning(
+                f"{log_prefix}Filler word: {total_cut:.0f}s dari {total_dur:.0f}s akan terpotong "
+                f"(>35%) — transkripsi mencurigakan, filler removal di-skip."
+            )
+            return []
+        if intervals:
+            logger.info(f"{log_prefix}Filler word: {len(intervals)} kata dipotong ({total_cut:.1f}s total).")
+        return intervals
+    except Exception as e:
+        logger.warning(f"{log_prefix}Deteksi filler word gagal (dilewati): {e}")
+        return []
+
+
+def _merge_close_segments(segments: List[Tuple[float, float]], gap: float) -> List[Tuple[float, float]]:
+    """Gabung segmen berurutan yang jaraknya < gap."""
+    merged: List[Tuple[float, float]] = []
+    for s, e in segments:
+        if merged and s - merged[-1][1] < gap:
+            merged[-1] = (merged[-1][0], e)
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def _subtract_intervals(kept: List[Tuple[float, float]],
+                        removed: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """Kurangkan interval `removed` (filler word) dari segmen `kept`."""
+    if not removed:
+        return kept
+    removed = sorted(removed)
+    result: List[Tuple[float, float]] = []
+    for s, e in kept:
+        cursor = s
+        for r_s, r_e in removed:
+            if r_e <= s or r_s >= e:
+                continue
+            if r_s > cursor:
+                result.append((cursor, r_s))
+            cursor = max(cursor, r_e)
+        if cursor < e:
+            result.append((cursor, e))
+    return result
+
+
+def _write_time_map(path: Optional[str], source_dur: float,
+                    intervals: Optional[List[Tuple[float, float]]] = None,
+                    master_duration: Optional[float] = None,
+                    identity: bool = False) -> None:
+    """Tulis time_map.json: interval yang DIPERTAHANKAN dalam koordinat source.
+
+    Peta master->source: waktu master t berjalan sekuensial melewati interval
+    (jumlah durasi kumulatif). File hilang/invalid di-treat sebagai identitas
+    (tak ada pergeseran) oleh consumer (Generate Video).
+    """
+    if not path:
+        return
+    if intervals is None:
+        intervals = [(0.0, source_dur)] if identity else []
+    data = {
+        "intervals": [[round(s, 3), round(e, 3)] for s, e in intervals],
+        "source_duration": round(source_dur, 3),
+        "master_duration": round(
+            master_duration if master_duration is not None
+            else sum(e - s for s, e in intervals), 3),
+    }
+    try:
+        Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"Gagal menulis time_map: {e}")
+
+
+def _concat_speech_segments(input_path: str, output_path: str,
+                           segments: List[Tuple[float, float]], job_id: str = "") -> bool:
+    """Concat segmen speech menggunakan ffmpeg filter complex (trim + concat)."""
+    log_prefix = f"[{job_id}] " if job_id else ""
+
+    if not segments:
+        shutil.copy2(input_path, output_path)
+        return True
+
+    n = len(segments)
+    filter_parts = [
+        f"[0:a]atrim=start={start}:end={end},asetpts=PTS-STARTPTS[a{i}]"
+        for i, (start, end) in enumerate(segments)
+    ]
+    concat_inputs = "".join(f"[a{i}]" for i in range(n))
+    filter_parts.append(f"{concat_inputs}concat=n={n}:v=0:a=1[outa]")
+    filter_complex = ";".join(filter_parts)
+
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-i", input_path,
+            "-filter_complex", filter_complex,
+            "-map", "[outa]",
+            "-c:a", "libmp3lame", "-b:a", AUDIO_OUTPUT_BITRATE,
+            output_path
+        ]
+        subprocess.run(cmd, capture_output=True, check=True, timeout=600)
+        return True
+    except subprocess.CalledProcessError as e:
+        logger.error(f"{log_prefix}Concat gagal: {(e.stderr or b'').decode('utf-8', 'ignore')[-300:]}")
+        return False
+    except Exception as e:
+        logger.error(f"{log_prefix}Concat error: {e}")
+        return False
+
+def extract_audio_from_source(source: str, output_path: str, job_id: str = "") -> bool:
+    """
+    Ekstrak audio dari video file atau URL (YouTube).
+    Return True jika berhasil.
+    """
+    log_prefix = f"[{job_id}] " if job_id else ""
+    
+    if source.startswith("http"):
+        # YouTube / URL: download audio only via yt-dlp
+        try:
+            ydl_opts = {
+                'format': 'bestaudio/best',
+                'outtmpl': output_path.replace('.mp3', '.%(ext)s'),
+                'postprocessors': [{
+                    'key': 'FFmpegExtractAudio',
+                    'preferredcodec': 'mp3',
+                    'preferredquality': '192',
+                }],
+                'quiet': True,
+                'no_warnings': True,
+            }
+            import yt_dlp
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([source])
+            logger.info(f"{log_prefix}Download audio dari URL selesai")
+            return True
+        except Exception as e:
+            logger.error(f"{log_prefix}Download audio gagal: {e}")
+            return False
+    else:
+        # File lokal: ekstrak audio via ffmpeg
+        try:
+            subprocess.run([
+                "ffmpeg", "-y", "-i", source,
+                "-vn", "-c:a", "libmp3lame", "-b:a", "192k",
+                output_path
+            ], capture_output=True, check=True, timeout=120)
+            logger.info(f"{log_prefix}Ekstrak audio dari file lokal selesai")
+            return True
+        except Exception as e:
+            logger.error(f"{log_prefix}Ekstrak audio gagal: {e}")
+            return False
+
+
+# ==========================================
+# 6c. AUDIO TRANSCRIPTION WITH WORD TIMESTAMPS
+# ==========================================
+def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> Tuple[str, List[Dict]]:
+    """
+    Transkripsi audio penuh dengan word-level timestamps.
+    Return: (full_transcript_text, word_segments)
+    
+    word_segments = [{'word': '...', 'start': 1.23, 'end': 1.45, 'confidence': 0.99}, ...]
+    """
+    log_prefix = f"[{job_id}] " if job_id else ""
+    
+    if STT_BACKEND == "groq":
+        # Groq Whisper API - support word timestamps via verbose_json
+        from groq import Groq
+        client = Groq(api_key=GROQ_API_KEY, timeout=GROQ_TIMEOUT)
+        
+        try:
+            with open(audio_path, "rb") as f:
+                response = client.audio.transcriptions.create(
+                    file=(os.path.basename(audio_path), f.read()),
+                    model=GROQ_MODEL,
+                    language=language,
+                    response_format="verbose_json",
+                    timestamp_granularities=["word", "segment"]
+                )
+            
+            # Build full transcript text
+            full_text = response.text if hasattr(response, 'text') else ""
+            
+            # Extract word timestamps
+            words = []
+            if hasattr(response, 'words') and response.words:
+                for w in response.words:
+                    words.append({
+                        'word': w.get('word', '') if isinstance(w, dict) else w.word,
+                        'start': w.get('start', 0) if isinstance(w, dict) else w.start,
+                        'end': w.get('end', 0) if isinstance(w, dict) else w.end,
+                        'confidence': w.get('confidence', 1.0) if isinstance(w, dict) else getattr(w, 'confidence', 1.0)
+                    })
+            
+            # Also get segments for compatibility
+            segments_text = []
+            if hasattr(response, 'segments') and response.segments:
+                for seg in response.segments:
+                    s = seg.get('start', 0) if isinstance(seg, dict) else seg.start
+                    e = seg.get('end', 0) if isinstance(seg, dict) else seg.end
+                    t = seg.get('text', '') if isinstance(seg, dict) else seg.text
+                    segments_text.append(f"[{s:.2f}s - {e:.2f}s] {t.strip()}")
+            
+            transcript_text = "\n".join(segments_text) + "\n" if segments_text else full_text
+            logger.info(f"{log_prefix}Transkripsi Groq selesai: {len(words)} kata, {len(segments_text)} segmen")
+            return transcript_text, words
+            
+        except Exception as e:
+            logger.error(f"{log_prefix}Transkripsi Groq gagal: {e}")
+            raise
+    else:
+        # Local Whisper (faster-whisper)
+        global whisper_model
+        with _whisper_lock:
+            try:
+                segments, info = whisper_model.transcribe(
+                    audio_path,
+                    beam_size=5,
+                    language=language,
+                    word_timestamps=True,
+                    vad_filter=VAD_FILTER,
+                )
+                
+                full_segments = []
+                words = []
+                for seg in segments:
+                    full_segments.append(f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}")
+                    if seg.words:
+                        for w in seg.words:
+                            words.append({
+                                'word': w.word,
+                                'start': w.start,
+                                'end': w.end,
+                                'confidence': w.probability
+                            })
+                
+                transcript_text = "\n".join(full_segments) + "\n"
+                logger.info(f"{log_prefix}Transkripsi lokal selesai: {len(words)} kata, {len(full_segments)} segmen")
+                return transcript_text, words
+                
+            except Exception as e:
+                logger.error(f"{log_prefix}Transkripsi lokal gagal: {e}")
+                raise
+
+
+# ==========================================
+# 6d. AUDIO LLM ANALYSIS (Auto Clips from Transcript)
+# ==========================================
+def analyze_audio_transcript(transcript: str, content_type: str, duration_mode: str, job_id: str = "") -> List[Dict]:
+    """
+    Analisis transkrip audio untuk mencari momen-momen viral (auto clips).
+    Mirip dengan video analysis tapi tanpa face tracking.
+    """
+    log_prefix = f"[{job_id}] " if job_id else ""
+    
+    profile = CONTENT_PROFILES.get(content_type, CONTENT_PROFILES["Lainnya"])
+    dur_preset = DURATION_PRESETS.get(duration_mode, DURATION_PRESETS[DEFAULT_DURATION_PRESET])
+    min_dur, max_dur = dur_preset if dur_preset else (20, 180)
+    is_auto = dur_preset is None
+    duration_instruction = (
+        "Durasi tiap klip TIDAK harus seragam - pilih durasi paling pas (20-180 detik)."
+        if is_auto else f"Durasi tiap klip WAJIB antara {min_dur}-{max_dur} detik."
+    )
+    
+    # Hitung target clips
+    # Untuk audio, kita estimasi dari panjang transkrip (kata)
+    word_count = len(transcript.split())
+    estimated_duration = word_count / 2.5  # ~150 wpm -> detik
+    num_clips_target = estimate_num_clips(estimated_duration, min_dur, max_dur)
+    
+    # Smart chunking
+    chunk_processor = SmartChunkProcessor(GROQ_MAX_CHARS, profile['overlap'])
+    chunks = chunk_processor.split_transcript(transcript)
+    
+    logger.info(f"{log_prefix}Audio analysis: {len(chunks)} chunks, target {num_clips_target} clips")
+    
+    # Parallel analysis
+    all_clips = analyze_chunks_parallel(
+        chunk_processor, chunks, profile, num_clips_target,
+        duration_instruction,
+        progress_cb=lambda c, t: logger.info(f"{log_prefix}Audio chunk {c}/{t} done")
+    )
+    
+    # Select best
+    final_clips = select_best_clips(all_clips, num_clips_target, min_dur, max_dur)
+    
+    logger.info(f"{log_prefix}Audio analysis selesai: {len(final_clips)} clips terpilih")
+    return final_clips
 
 
 # ==========================================
@@ -1612,6 +2140,294 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
         if slot_owner is not None:
             _job_slot.release(slot_owner)
         logger.info(f"=== JOB {job_id} END ===")
+
+
+# ==========================================
+# 13b. AUDIO PROCESSING PIPELINE (Audio Mode)
+# ==========================================
+def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: str,
+                           language: Optional[str] = None,
+                           progress=gr.Progress(),
+                           job_id: Optional[str] = None) -> Tuple[str, Dict]:
+    """Audio-only pipeline: download → clean audio → transcribe → analyze → output.
+    
+    Outputs:
+    - master_audio.mp3: Full clear audio (cleaned, normalized, filler removed)
+    - full_transcript.txt: Full transcript with timestamps
+    - auto_clips/: Individual audio clips with their own transcripts
+    
+    language: kode bahasa transkrip 'id'/'en'/'ar' (None → default config)."""
+    
+    if not url_or_file:
+        return "❌ Masukkan YouTube URL atau upload audio/video file.", {}
+    
+    # Parse duration
+    dur_preset = DURATION_PRESETS.get(duration_mode, DURATION_PRESETS[DEFAULT_DURATION_PRESET])
+    min_dur, max_dur = dur_preset if dur_preset else (20, 180)
+    is_auto = dur_preset is None
+    duration_instruction = (
+        "Durasi tiap klip TIDAK harus seragam - pilih durasi paling pas (20-180 detik)."
+        if is_auto else f"Durasi tiap klip WAJIB antara {min_dur}-{max_dur} detik."
+    )
+    
+    # Bahasa transkrip
+    stt_language = (language or "").lower().strip()
+    if stt_language not in ("id", "en", "ar"):
+        stt_language = GROQ_LANGUAGE or "id"
+    
+    # Acquire job semaphore
+    slot_owner = None if job_id else f"audio-pipeline-{uuid.uuid4().hex[:8]}"
+    if slot_owner is not None and not _job_slot.acquire(slot_owner, timeout=1):
+        return f"⏳ Server sedang memproses job lain. Coba lagi sebentar.", {}
+    
+    # Nama folder
+    folder_id = uuid.uuid4().hex[:8]
+    job_name = f"{time.strftime('%Y%m%d_%H%M')}_audio_{content_type}_{folder_id}"
+    job_dir = JOBS_DIR / job_name
+    job_dir.mkdir(parents=True, exist_ok=True)
+    job_id = job_id or folder_id
+    logger.info(f"=== AUDIO JOB {job_id} START ({content_type}, {duration_mode}) ===")
+    
+    try:
+        profile = CONTENT_PROFILES.get(content_type, CONTENT_PROFILES["Lainnya"])
+        
+        # --- STAGE 1: DOWNLOAD / RESOLVE SOURCE ---
+        progress(0.05, desc="📥 Menyiapkan sumber audio...")
+        source_file = None
+        cache_key_str = None
+        is_url = isinstance(url_or_file, str) and url_or_file.startswith("http")
+        
+        if is_url:
+            cache_key_str = f"{_cache_key(url_or_file)}_audio_{STT_BACKEND}_{stt_language}"
+            source_file = str(job_dir / "source.mp4")  # Download video, extract audio later
+            base_opts = {
+                'format': 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b',
+                'merge_output_format': 'mp4',
+                'outtmpl': source_file,
+                'quiet': True,
+                'no_warnings': True,
+                'no_playlist': True,
+                'concurrent_fragment_downloads': 4,
+                'socket_timeout': 30,
+                'retries': 3,
+            }
+            attempts = [
+                {"cookiesfrombrowser": ("edge",)},
+                {"extractor_args": {"youtube": {"player_client": ["android", "ios"]}}},
+                {},
+            ]
+            last_err: Optional[Exception] = None
+            downloaded = False
+            for n, extra in enumerate(attempts, 1):
+                opts = {**base_opts, **extra}
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        ydl.download([url_or_file])
+                    downloaded = True
+                    logger.info(f"[{job_id}] Download OK (percobaan {n})")
+                    break
+                except Exception as e:
+                    last_err = e
+                    logger.warning(f"[{job_id}] Download percobaan {n} gagal: {e}")
+                    if os.path.exists(source_file):
+                        try:
+                            os.remove(source_file)
+                        except OSError:
+                            pass
+            if not downloaded:
+                logger.error(f"[{job_id}] Semua percobaan download gagal: {last_err}")
+                return f"❌ Gagal download: {last_err}", {}
+        else:
+            src_path = url_or_file.name if hasattr(url_or_file, 'name') else str(url_or_file)
+            cache_key_str = f"{_cache_key(src_path)}_audio_{STT_BACKEND}_{stt_language}"
+            source_file = src_path
+        
+        if not source_file or not os.path.exists(source_file):
+            return "❌ File sumber tidak ditemukan!", {}
+        
+        # Validasi durasi
+        duration = get_video_duration(source_file)
+        if duration and duration > MAX_VIDEO_MINUTES * 60:
+            return f"❌ Audio terlalu panjang ({duration/60:.1f} menit, maks {MAX_VIDEO_MINUTES}).", {}
+        
+        # --- STAGE 2: EXTRACT & CLEAN AUDIO ---
+        progress(0.10, desc="🎵 Mengekstrak audio...")
+        raw_audio_path = str(job_dir / "raw_audio.mp3")
+        
+        if not extract_audio_from_source(source_file, raw_audio_path, job_id):
+            return "❌ Gagal mengekstrak audio.", {}
+        
+        progress(0.20, desc="🔧 Membersihkan audio (noise reduction, normalisasi, hapus filler)...")
+        master_audio_path = str(job_dir / "master_audio.mp3")
+        
+        # time_map.json (koordinat source) ditulis agar Generate Video bisa
+        # menerjemahkan timestamp master (sudah tanpa gap) ke timeline video.
+        if not clean_audio_full(
+            raw_audio_path, master_audio_path, job_id,
+            time_map_path=str(job_dir / "time_map.json"),
+            language=stt_language,
+        ):
+            return "❌ Gagal membersihkan audio.", {}
+        
+        # Hapus raw audio setelah cleaning berhasil
+        if os.path.exists(raw_audio_path):
+            os.remove(raw_audio_path)
+        
+        # Durasi master audio
+        master_duration = get_video_duration(master_audio_path)
+        logger.info(f"[{job_id}] Master audio: {master_duration or 0:.1f}s")
+        
+        # --- STAGE 3: TRANSCRIPTION WITH WORD TIMESTAMPS ---
+        progress(0.40, desc="🎙️ Transkripsi audio penuh (word-level)...")
+        
+        segment_transcript = load_cached_transcript(cache_key_str) if cache_key_str else None
+        word_segments = []
+        
+        if segment_transcript is None:
+            try:
+                segment_transcript, word_segments = transcribe_audio_full(
+                    master_audio_path, stt_language, job_id
+                )
+            except Exception as e:
+                logger.error(f"[{job_id}] Transkripsi gagal: {e}")
+                return f"❌ Transkripsi gagal: {e}", {}
+            
+            if cache_key_str:
+                save_cached_transcript(cache_key_str, segment_transcript)
+        else:
+            progress(0.50, desc="⚡ Memakai transkrip dari cache...")
+            # Untuk cache hit, kita tidak punya word_segments, tapi bisa ekstrak dari transcript
+            logger.info(f"[{job_id}] Cache hit, transcript: {len(segment_transcript)} chars")
+        
+        # Simpan full transcript
+        (job_dir / "full_transcript.txt").write_text(segment_transcript, encoding='utf-8')
+        
+        # Simpan word timestamps (untuk waveform sync di frontend)
+        if word_segments:
+            import json
+            (job_dir / "word_timestamps.json").write_text(
+                json.dumps(word_segments, ensure_ascii=False), encoding='utf-8'
+            )
+        
+        # --- STAGE 4: AI ANALYSIS (AUTO CLIPS) ---
+        progress(0.60, desc=f"🧠 AI menganalisis untuk cari momen viral ({content_type})...")
+        
+        auto_clips = analyze_audio_transcript(segment_transcript, content_type, duration_mode, job_id)
+        
+        if not auto_clips:
+            return "⚠️ Tidak ada momen viral yang ditemukan.", {}
+        
+        # --- STAGE 5: CUT AUTO CLIPS ---
+        progress(0.80, desc="✂️ Memotong klip audio otomatis...")
+        
+        clips_dir = job_dir / "auto_clips"
+        clips_dir.mkdir(exist_ok=True)
+        
+        final_clips = []
+        encoder = get_video_encoder()  # Just for availability, not used for audio
+        
+        for i, clip in enumerate(auto_clips):
+            start, end = clip["start_time"], clip["end_time"]
+            
+            # Clamp ke durasi master
+            if master_duration:
+                start = max(0.0, min(start, master_duration))
+                end = max(0.0, min(end, master_duration))
+            
+            if end - start < 5:  # Skip terlalu pendek
+                continue
+            
+            clip_path = str(clips_dir / f"clip_{i+1:02d}_{clip.get('title', 'clip')[:30]}.mp3")
+            
+            try:
+                # Cut audio only (fast, no re-encode video)
+                subprocess.run([
+                    "ffmpeg", "-y", "-ss", str(start), "-i", master_audio_path,
+                    "-to", str(end - start),
+                    "-c:a", "libmp3lame", "-b:a", "192k",
+                    clip_path
+                ], capture_output=True, check=True, timeout=60)
+                
+                # Simpan transcript per klip
+                clip_transcript_path = str(clips_dir / f"clip_{i+1:02d}_transcript.txt")
+                
+                # Extract transcript segment untuk klip ini
+                clip_transcript = _extract_transcript_segment(segment_transcript, start, end)
+                Path(clip_transcript_path).write_text(clip_transcript, encoding='utf-8')
+                
+                final_clips.append({
+                    "id": i,
+                    "path": clip_path,
+                    "title": clip.get("title", f"Klip {i+1}"),
+                    "score": clip.get("score", 0),
+                    "reason": clip.get("reason", ""),
+                    "caption": clip.get("caption", ""),
+                    "start_time": start,
+                    "end_time": end,
+                    "duration": end - start,
+                    "transcript": clip_transcript,
+                    "transcript_file": clip_transcript_path,
+                })
+                
+                logger.info(f"[{job_id}] Clip {i+1} done: {start:.1f}s-{end:.1f}s")
+                
+            except Exception as e:
+                logger.warning(f"[{job_id}] Clip {i+1} cut error: {e}")
+        
+        progress(1.0, desc="✅ Selesai!")
+        
+        if not final_clips:
+            return "⚠️ Semua klip gagal dipotong.", {}
+        
+        # Build result dict
+        result = {
+            "master_audio": master_audio_path,
+            "master_duration": master_duration,
+            "full_transcript": segment_transcript,
+            "full_transcript_file": str(job_dir / "full_transcript.txt"),
+            "word_timestamps_file": str(job_dir / "word_timestamps.json") if word_segments else None,
+            # Peta master→source (interval dipertahankan, koordinat source).
+            "time_map_file": str(job_dir / "time_map.json"),
+            "auto_clips": final_clips,
+            "job_dir": str(job_dir),
+            "job_id": job_id,
+            "content_type": content_type,
+            "duration_mode": duration_mode,
+            "language": stt_language,
+        }
+        
+        msg = f"✅ {len(final_clips)} klip audio + 1 master audio berhasil ({content_type}) - Job: {job_id}"
+        logger.info(f"[{job_id}] {msg}")
+        return msg, result
+        
+    except Exception as e:
+        logger.exception(f"[{job_id}] Audio pipeline error")
+        return f"❌ Error: {e}", {}
+    
+    finally:
+        if slot_owner is not None:
+            _job_slot.release(slot_owner)
+        logger.info(f"=== AUDIO JOB {job_id} END ===")
+
+
+def _extract_transcript_segment(full_transcript: str, start_sec: float, end_sec: float) -> str:
+    """Ekstrak bagian transkrip yang berada dalam rentang waktu tertentu."""
+    lines = []
+    for line in full_transcript.split('\n'):
+        if not line.strip():
+            continue
+        # Parse format: [start.00s - end.00s] text
+        import re
+        m = re.match(r'\[(\d+\.?\d*)s\s*-\s*(\d+\.?\d*)s\]\s*(.+)', line)
+        if m:
+            s, e = float(m.group(1)), float(m.group(2))
+            # Overlap check
+            if e >= start_sec and s <= end_sec:
+                lines.append(line)
+        else:
+            # Line tanpa timestamp, include jika di tengah
+            lines.append(line)
+    return "\n".join(lines)
 
 
 def _save_results_to_file(results: List[Dict]) -> None:
