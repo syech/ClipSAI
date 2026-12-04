@@ -2,12 +2,14 @@
 
 **ClipSAI** is an AI-powered application that generates viral short clips from video or audio files. It detects faces, removes filler words/ums, and produces optimized clips for social media platforms like TikTok, Instagram Reels, and YouTube Shorts.
 
-![ClipSAi Demo Banner](https://img.shields.io/badge/ClipSAI-Pro- purple?style=for-the-badge)
-[![GitHub](https://img.shields.io/badge/GitHub-ClipSAI-181717?style=for-the-badge&logo=github)](https://github.com/syech/ClipSAI)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009485?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+<p align="center">
+  <a href="https://github.com/syech/ClipSAI">
+    <img src="https://img.shields.io/badge/ClipSAI-Repository-181717?style=for-the-badge&logo=github" alt="GitHub Repository">
+  </a>
+  <a href="https://opensource.org/licenses/MIT">
+    <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License: MIT">
+  </a>
+</p>
 
 ## 📋 Table of Contents
 

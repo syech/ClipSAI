@@ -2,12 +2,14 @@
 
 **ClipSAI** adalah aplikasi berbasis AI yang menghasilkan klip viral dari file video atau audio. Aplikasi ini mendeteksi wajah, menghapus bunyi pengisi (filler), dan menghasilkan potongan klip yang dioptimalkan untuk platform media sosial seperti TikTok, Instagram Reels, dan YouTube Shorts.
 
-![Banner ClipSAI](https://img.shields.io/badge/ClipSAI-Pro- purple?style=for-the-badge)
-[![GitHub](https://img.shields.io/badge/GitHub-ClipSAI-181717?style=for-the-badge&logo=github)](https://github.com/syech/ClipSAI)
-[![Lisensi MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009485?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+<p align="center">
+  <a href="https://github.com/syech/ClipSAI">
+    <img src="https://img.shields.io/badge/ClipSAI-Repository-181717?style=for-the-badge&logo=github" alt="GitHub Repository">
+  </a>
+  <a href="https://opensource.org/licenses/MIT">
+    <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License: MIT">
+  </a>
+</p>
 
 ## 📋 Isi
 

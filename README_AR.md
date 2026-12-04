@@ -2,12 +2,14 @@
 
 **ClipSAi** هو تطبيق مدعوم بالذكاء الاصطناعي ينتج عنه فيديوهات كلبية من ملفات الفيديو أو الصوت. يقوم التطبيق باكتشاف الوجوه، حذف الأصوات الملء (filler)، وإنتاج لقطات مُحسّنة لمنصات التواصل الاجتماعي مثل TikTok, Instagram Reels, و YouTube Shorts.
 
-![شريط علوي](https://img.shields.io/badge/ClipSAI-Pro- purple?style=for-the-badge)
-[![GitHub](https://img.shields.io/badge/GitHub-ClipSAI-181717?style=for-the-badge&logo=github)](https://github.com/syech/ClipSAI)
-[![лицензия MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009485?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Next.js](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+<p align="center">
+  <a href="https://github.com/syech/ClipSAI">
+    <img src="https://img.shields.io/badge/ClipSAI-Repository-181717?style=for-the-badge&logo=github" alt="GitHub Repository">
+  </a>
+  <a href="https://opensource.org/licenses/MIT">
+    <img src="https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge" alt="License: MIT">
+  </a>
+</p>
 
 ## 📋 جدول المحتويات
 
@@ -70,7 +72,7 @@ npm run dev
 4. **Face & Video** — مدى_conf YOLO، preset video، جودة CRF
 5. **Auto Clips** — الدرجة الفيروسية الدنيا، الحد الأقصى للكlip لكل job
 
-**جميع التغييرات تُطبّق فوراً** على الج prochaine — لا restart ضروري.
+**جميع التغييرات تُطبّق فوراً** على العمل القادم — لا restart ضروري.
 
 ### مستودع إعدادات Runtime
 
