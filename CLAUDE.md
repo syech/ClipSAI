@@ -43,12 +43,33 @@ berikut: `docs/STATUS.md` — **baca di awal sesi baru**.
 - `*.pt` di-ignore git, tetapi `backend/yolov8n-face.pt` dilacak (rename) —
   jangan hapus dari index tanpa sengaja.
 
+## Keputusan (satu baris — jangan perdebatkan ulang tanpa alasan baru)
+
+- Chunking transkripsi paralel hanya di GPU; CPU fallback tetap serial
+  (thread CPU rebutan GIL/inti) — `WHISPER_CPU_FALLBACK`, `WHISPER_MAX_WORKERS=4`.
+- Faktor ETA statis (groq 0.2, whisper-GPU 0.4, whisper-CPU 1.8 × durasi + 4 mnt)
+  — shortcut; kalibrasi ulang bila estimasi sering meleset.
+- Watchdog: timeout 30 mnt atas `last_heartbeat`; ticker 25 dtk menjaga
+  heartbeat di stage memblokir — jangan perkecil timeout, perbaiki heartbeat.
+- VAD gap (Silero) menggantikan full-Whisper di cleaning; filler pakai model
+  `tiny` terpisah hanya di segmen speech.
+
+## Graphify (knowledge graph)
+
+- Di awal sesi: bila ada commit kode setelah `graphify-out/graph.json`,
+  jalankan `graphify update .` dulu (juga auto-harian jam 22:00).
+- Eksplorasi ("siapa memanggil X?") → `graphify query "..."`;
+  edit terarah → `grep`/`read` langsung.
+
 ## Verifikasi sebelum commit
 
 ```bash
 python -c "import ast; [ast.parse(open(f,encoding='utf-8').read()) for f in ['backend/app.py','backend/api.py','backend/active_speaker.py']]"
 cd frontend && npx tsc --noEmit
 ```
+
+- Smoke test pipeline audio (butuh GPU + sampel `ea0a3749`, ~3–5 mnt):
+  `python test_samples/test_stages.py`
 
 ## Git
 
