@@ -22,6 +22,7 @@ webvtt-py                   # Parsing subtitle VTT dari YouTube
 
 # --- STT (Speech-to-Text) ---
 faster-whisper              # Dipakai kalau stt_backend = "whisper" (lokal/GPU)
+av>=11,<15                  # Pin: faster-whisper 1.2.1 butuh metadata_errors (hilang di PyAV 15+)
 
 # --- Face detection & tracking ---
 ultralytics                 # YOLOv8-face
