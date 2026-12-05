@@ -4,7 +4,7 @@
 > kita berhenti* tanpa user mengulang konteks. Perbarui bagian "Posisi terkini"
 > dan "Langkah berikut" di akhir setiap sesi kerja.
 
-Terakhir diperbarui: **2026-12-04**
+Terakhir diperbarui: **2026-12-06**
 
 ## Posisi terkini (yang sudah selesai & terverifikasi)
 
@@ -109,6 +109,29 @@ Tahap yang **sudah selesai**:
   `cap.read()` tanpa definisi `cap` (caller hanya buka untuk metadata).
   Tambah `cap = cv2.VideoCapture(input_video)` di dalam fungsi tersebut.
 
+- [x] **Pipeline audio untuk rekaman panjang (hingga 2 jam)** (2026-12-06):
+  - **Gap detection via Silero VAD** menggantikan full-Whisper di stage
+    cleaning (5–10 mnt → < 2 dtk). Fallback energy threshold tetap ada.
+  - **Filler word via model `tiny` terpisah** (`whisper_model_filler`,
+    lazy-load, device/compute sama dengan model utama) — hanya berjalan di
+    segmen speech, bukan audio penuh.
+  - **Transkripsi paralel chunk** (`_transcribe_chunked`): audio > 5 mnt
+    dipotong 5 mnt/chunk, 4 thread (`ThreadPoolExecutor`), di-stitch dengan
+    offset. Hanya di GPU (`not WHISPER_CPU_FALLBACK`); CPU tetap serial.
+    ctranslate2 thread-safe, tanpa lock. Terukur: 24 mnt → ~95 dtk (2341 kata).
+  - **Sub-progress + ETA + heartbeat** (fix "stuck di 40%"):
+    `clean_audio_full` & `transcribe_audio_full` menerima `progress_cb`
+    (fraksi relatif); pipeline memetakan ke pita % (cleaning 20–38,
+    transkripsi 40–58). `_heartbeat_ticker` (thread daemon, 25 dtk) menjaga
+    `last_heartbeat` segar saat operasi memblokir (Groq upload, Whisper
+    serial/paralel) → watchdog tak lagi mencabut job sehat di 40%.
+    `Job` + `started_at`; `_ProgressBridge` menambah `eta_sec` (linear) ke
+    event progress; frontend halaman Process menampilkan
+    "sisa ±X · selesai ±HH:MM". Estimasi total di awal pipeline
+    (faktor: groq 0.2, whisper-GPU 0.4, whisper-CPU 1.8 — shortcut statis).
+  - Verifikasi: AST OK, `tsc --noEmit` OK, smoke test sampel 24 mnt
+    (`ea0a3749`): sub-progress cleaning & 5 chunk berurutan muncul, ticker
+    hidup (jeda >40s: tidak ada), word offsets dalam rentang durasi.
 - **Isu terbuka (bukan blocker):** yt-dlp gagal download dari YouTube
   (`Failed to decrypt with DPAPI`, perlu cookies Edge / update yt-dlp; lihat
   `README_devB.md`). Tidak memblokir pipeline inti.
@@ -116,8 +139,9 @@ Tahap yang **sudah selesai**:
 ## Langkah berikut (prioritas, konkret)
 
 1. Keandalan job (lihat diskusi 2026-12-03):
-   - job `running` tanpa timeout bisa menyandera semaphore (maks 1 job) →
-     perlu heartbeat/timeout per tahap.
+   - [x] heartbeat/timeout per tahap — watchdog memakai `last_heartbeat`
+     (diperbarui tiap progress + `_heartbeat_ticker` 25 dtk di stage
+     memblokir). Slot job macet dilepas; antrean tak tersandera.
    - job yang mati di tengah proses hilang total (meta.json hanya ditulis saat
      selesai) → tulis meta awal `status: running`, tandai `interrupted` saat boot.
    - `/recut` (lock sendiri) bisa jalan bersamaan dengan job utama di GPU yang

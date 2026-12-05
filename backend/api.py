@@ -87,6 +87,9 @@ class Job:
     # Denyut terakhir pipeline (detik epoch). Watchdog mencabut slot job yang
     # sudah lama tak berdenyut (macet/hang) supaya antrean tidak tersandera.
     last_heartbeat: float = field(default_factory=time.time)
+    # Kapan pipeline benar-benar mulai jalan (bukan creation/antre) —
+    # dipakai hitung ETA & elapsed.
+    started_at: float = 0.0
     # Log event append-only + Condition → banyak konsumen SSE bisa membaca dari
     # awal (tahan reconnect & React strict-mode yang mount dua kali).
     _events: List[Dict[str, Any]] = field(default_factory=list)
@@ -490,11 +493,18 @@ class _ProgressBridge:
         if desc:
             self.job.desc = desc
             self.job.logs.append(desc)
+        # ETA linear: sisa = elapsed/p * (100-p). Baru valid setelah p > 2%,
+        # karena di bawah itu rasionya terlalu liar untuk ditampilkan.
+        eta_sec = None
+        if self.job.started_at > 0 and self.job.percent > 2:
+            elapsed = time.time() - self.job.started_at
+            eta_sec = int(elapsed * (100 - self.job.percent) / self.job.percent)
         self.job.emit({
             "type": "progress",
             "percent": self.job.percent,
             "desc": self.job.desc,
             "log": desc,
+            "eta_sec": eta_sec,
         })
 
     # beberapa kode Gradio memakai progress.tqdm(...) — sediakan no-op yang aman
@@ -506,6 +516,7 @@ def _run_job(job: Job, source: str, duration_mode: str,
              content_type: str, aspect_ratio: str, speaker_mode: str) -> None:
     """Dijalankan di thread terpisah: memanggil pipeline asli."""
     job.status = "running"
+    job.started_at = time.time()
     job.last_heartbeat = time.time()
     bridge = _ProgressBridge(job)
     # Job upload: pindahkan file ke job_dir/source.mp4 SEBELUM pipeline berjalan,
@@ -1405,6 +1416,7 @@ def _start_audio_job(source: str, duration_mode: str, content_type: str, languag
 def _run_audio_job(job: Job, source: str, duration_mode: str, content_type: str, language: str) -> None:
     """Jalankan audio pipeline di thread terpisah."""
     job.status = "running"
+    job.started_at = time.time()
     job.last_heartbeat = time.time()
     bridge = _ProgressBridge(job)
     

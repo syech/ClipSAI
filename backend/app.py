@@ -36,7 +36,7 @@ import gc
 import math
 import re
 from pathlib import Path
-from typing import List, Tuple, Dict, Optional
+from typing import List, Tuple, Dict, Optional, Callable
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dotenv import load_dotenv
@@ -615,6 +615,7 @@ def release_job_slot(owner: str) -> bool:
 
 
 whisper_model = None
+whisper_model_filler = None  # model kecil (tiny) khusus deteksi filler word
 WHISPER_CPU_FALLBACK = False  # True bila model aktif berjalan di CPU (fallback)
 if STT_BACKEND == "whisper":
     logger.info(f"STT backend = 'whisper' (lokal). Loading model ({WHISPER_MODEL_SIZE})...")
@@ -673,6 +674,23 @@ def ensure_whisper_model():
         whisper_model = WhisperModel(WHISPER_MODEL_CPU, device="cpu", compute_type="int8")
         WHISPER_CPU_FALLBACK = True
         _whisper_loaded = (WHISPER_MODEL_CPU, "cpu", "int8")
+
+
+def _ensure_filler_model() -> Optional[WhisperModel]:
+    """Muat model kecil (tiny) khusus deteksi filler word — jauh lebih cepat
+    daripada model utama untuk tugas seadanya ini. Fallback ke model utama
+    bila tiny gagal dimuat (mis. download gagal saat offline)."""
+    global whisper_model_filler
+    if whisper_model_filler is None:
+        try:
+            whisper_model_filler = WhisperModel(
+                "tiny", device=WHISPER_DEVICE, compute_type=WHISPER_COMPUTE_TYPE
+            )
+            logger.info(f"Whisper model filler dimuat (tiny, {WHISPER_DEVICE}/{WHISPER_COMPUTE_TYPE})")
+        except Exception as e:
+            logger.warning(f"Gagal memuat model filler tiny ({e}); pakai model utama.")
+            whisper_model_filler = whisper_model
+    return whisper_model_filler
 
 
 def transcribe_local(source_file: str, language: str) -> str:
@@ -868,7 +886,8 @@ def _vtt_time_to_seconds(time_str: str) -> float:
 # ==========================================
 def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
                      time_map_path: Optional[str] = None,
-                     language: Optional[str] = None) -> bool:
+                     language: Optional[str] = None,
+                     progress_cb: Optional[Callable[[float, str], None]] = None) -> bool:
     """
     Bersihkan audio penuh (full duration) dalam 2 tahap:
     1. Denoise (afftdn) + normalisasi loudness (loudnorm) — TANPA pergeseran
@@ -888,7 +907,14 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
     import tempfile
 
     log_prefix = f"[{job_id}] " if job_id else ""
+    # Lapor sub-progress ke pipeline (nol = tak ada pemanggil, aman).
+    # Fraksi relatif (0-1) di stage cleaning — pipeline memetakannya ke pita %.
+    def _p(frac: float, msg: str) -> None:
+        if progress_cb:
+            progress_cb(frac, msg)
+
     logger.info(f"{log_prefix}Memulai audio cleaning: {input_path} -> {output_path}")
+    _p(0.05, "🧼 Membersihkan audio: denoise & normalisasi (ffmpeg)...")
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp1:
         temp_stage1 = tmp1.name
@@ -914,24 +940,26 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
 
     if not AUDIO_ENABLE_FILLER_REMOVAL:
         # Tanpa pemotongan: cukup re-encode stage1 ke format output.
+        _p(0.5, "🧼 Menyimpan hasil denoise (tanpa pemotongan)...")
         ok = _reencode_to_output(temp_stage1, output_path, job_id)
         _write_time_map(time_map_path, source_dur, identity=True)
         _cleanup_file(temp_stage1)
         return ok
 
-    # Tahap 2a: speech coverage. Utamakan kata-kata dari Whisper lokal:
-    # jeda yang berisi noise (suara kendaraan lewat, dengung, dll) ikut
-    # terpotong karena di sana tidak ada kata yang diucapkan. Energy
-    # threshold (silencedetect) justru gagal di situasi ini karena floor
-    # noise-nya bisa jauh di atas threshold.
-    words = _transcribe_words_local(temp_stage1, language, log_prefix, source_dur)
-    kept = _speech_coverage_intervals(words, log_prefix, source_dur)
+    # Tahap 2a: gap detection via Silero VAD (cepat, < 2 detik).
+    # Ganti full Whisper transcription yang dulu (5-10 menit) hanya untuk
+    # tahu "di mana ada suara".
+    _p(0.3, "🔍 Mendeteksi jeda hening (Silero VAD)...")
+    kept = _detect_speech_vad(temp_stage1, log_prefix, source_dur)
     if not kept:
-        # Whisper lokal tak tersedia/gagal: fallback ke energy threshold.
+        # VAD gagal: fallback ke energy threshold (silencedetect).
         kept = _detect_kept_speech_segments(temp_stage1, source_dur, log_prefix)
+    _p(0.45, f"VAD: {len(kept)} segmen speech terdeteksi — mencari filler word...")
 
-    # Tahap 2b: filler word (best-effort; dari transkripsi yang sama di atas)
-    filler_intervals = _detect_filler_intervals_from_words(words, log_prefix, source_dur)
+    # Tahap 2b: filler word (best-effort; Whisper hanya di segmen speech,
+    # bukan audio penuh — lebih cepat karena audio lebih pendek).
+    _p(0.5, f"🔊 Mencari filler word ({len(kept)} segmen speech)...")
+    filler_intervals = _detect_filler_in_kept(temp_stage1, kept, language, log_prefix)
     if filler_intervals:
         kept = _subtract_intervals(kept, filler_intervals)
 
@@ -961,9 +989,9 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
         _cleanup_file(temp_stage1)
         return ok
 
+    _p(0.7, f"✂️ Memotong & menggabungkan {len(kept)} segmen speech (ffmpeg)...")
     ok = _concat_speech_segments(temp_stage1, output_path, kept, job_id)
     if not ok:
-        # Fallback: pipeline jangan mati — master jadi stage1 utuh (peta identitas).
         logger.warning(f"{log_prefix}Concat gagal, fallback ke stage1 tanpa potongan.")
         ok = _reencode_to_output(temp_stage1, output_path, job_id)
         _write_time_map(time_map_path, source_dur, identity=True)
@@ -977,6 +1005,7 @@ def clean_audio_full(input_path: str, output_path: str, job_id: str = "",
         f"{log_prefix}Audio cleaning selesai: {len(kept)} segmen, "
         f"source {source_dur:.1f}s -> master {master_dur:.1f}s"
     )
+    _p(0.95, f"✅ Audio bersih selesai: {len(kept)} segmen, {master_dur/60:.0f} mnt (dari {source_dur/60:.0f} mnt)")
     return True
 
 
@@ -1062,22 +1091,53 @@ def _detect_kept_speech_segments(audio_path: str, total_dur: float,
     return kept or [(0.0, total_dur)]
 
 
+def _detect_speech_vad(audio_path: str, log_prefix: str = "", total_dur: float = 0.0) -> List[Tuple[float, float]]:
+    """Deteksi interval speech via Silero VAD (cepat, < 2 detik).
+
+    Ganti transkripsi Whisper penuh hanya untuk cari "di mana ada suara".
+    Return: [(start_sec, end_sec), ...] dalam koordinat source.
+    """
+    from faster_whisper.audio import decode_audio
+    from faster_whisper.vad import get_speech_timestamps, VadOptions
+
+    try:
+        audio = decode_audio(audio_path, sampling_rate=16000)
+        vad_options = VadOptions(
+            min_speech_duration_ms=int(VAD_MIN_SPEECH_DURATION * 1000),
+            min_silence_duration_ms=int(max(SILENCE_REMOVE_MIN_DURATION, VAD_MIN_SILENCE_DURATION) * 1000),
+        )
+        timestamps = get_speech_timestamps(audio, vad_options, sampling_rate=16000)
+        # get_speech_timestamps return di satuan samples@16kHz, bukan ms
+        intervals = [(ts["start"] / 16000.0, ts["end"] / 16000.0) for ts in timestamps]
+        if total_dur:
+            intervals = [(max(0.0, s), min(total_dur, e)) for s, e in intervals if (e - s) > 0.05]
+        intervals = _merge_close_segments(intervals, VAD_MERGE_GAP)
+        logger.info(f"{log_prefix}VAD (Silero): {len(intervals)} segmen speech terdeteksi")
+        return intervals or [(0.0, total_dur)]
+    except Exception as e:
+        logger.warning(f"{log_prefix}VAD gagal ({e}), fallback silencedetect")
+        return []
+
+
 def _transcribe_words_local(audio_path: str, language: Optional[str],
-                            log_prefix: str = "", total_dur: float = 0.0) -> Optional[List[Dict]]:
+                            log_prefix: str = "", total_dur: float = 0.0,
+                            model: Optional[WhisperModel] = None) -> Optional[List[Dict]]:
     """Satu transkripsi Whisper lokal untuk keperluan pembersihan audio.
 
-    Dipakai bersama oleh speech coverage (gap removal) dan filler word.
+    Dipakai untuk deteksi filler word (gap detection sekarang pakai VAD).
     vad_filter=True + tanpa kondisional teks sebelumnya supaya daerah
     berisik tanpa vokal (suara kendaraan, dengung) tidak dihalusinasikan
-    menjadi kata. Return [] jika transkripsi berhasil tapi tak ada kata;
-    None jika model tak tersedia / gagal (pemanggil wajib fallback).
+    menjadi kata. `model` opsional: pemanggil bisa memakai model kecil
+    (mis. filler) alih-alih model utama. Return [] jika transkripsi berhasil
+    tapi tak ada kata; None jika model tak tersedia / gagal (fallback wajib).
     """
     global whisper_model
-    if whisper_model is None:
+    m = model if model is not None else whisper_model
+    if m is None:
         return None
     try:
         with _whisper_lock:
-            segments, _info = whisper_model.transcribe(
+            segments, _info = m.transcribe(
                 audio_path,
                 beam_size=1,
                 language=language or None,
@@ -1158,6 +1218,62 @@ def _detect_filler_intervals_from_words(words: Optional[List[Dict]], log_prefix:
     if intervals:
         logger.info(f"{log_prefix}Filler word: {len(intervals)} kata dipotong ({total_cut:.1f}s total).")
     return intervals
+
+
+def _detect_filler_in_kept(input_path: str, kept: List[Tuple[float, float]],
+                           language: Optional[str], log_prefix: str = "") -> List[Tuple[float, float]]:
+    """Deteksi filler word HANYA di segmen speech (lebih pendek dari audio penuh).
+
+    1. Concat semua segmen kept → temp file (lebih pendek dari full audio)
+    2. Whisper (beam=1) pada temp file → word-level timestamps
+    3. Temukan filler → map position balik ke koordinat source
+    Return: interval filler dalam koordinat SOURCE (untuk dikurangkan dari kept).
+    """
+    if not FILLER_WORDS or not kept:
+        return []
+
+    import tempfile
+    _fd, tmp_concat = tempfile.mkstemp(suffix=".wav", prefix="clipai_filler_")
+    os.close(_fd)
+    if not _concat_speech_segments(input_path, tmp_concat, kept, log_prefix):
+        return []
+
+    try:
+        concat_dur = sum(e - s for s, e in kept)
+        # Model kecil (tiny) khusus filler — jauh lebih cepat dari model utama.
+        words = _transcribe_words_local(tmp_concat, language, log_prefix, concat_dur,
+                                        model=_ensure_filler_model())
+        if not words:
+            return []
+
+        # Filler dalam koordinat concat
+        filler_concat = _detect_filler_intervals_from_words(words, log_prefix, concat_dur)
+        if not filler_concat:
+            return []
+
+        # Map concat → source: build lookup (concat_offset, concat_end, source_start)
+        bounds = []
+        offset = 0.0
+        for s, e in kept:
+            seg_len = e - s
+            bounds.append((offset, offset + seg_len, s))
+            offset += seg_len
+
+        source_fillers: List[Tuple[float, float]] = []
+        for fs, fe in filler_concat:
+            for cb_start, cb_end, src_start in bounds:
+                if cb_start <= fs < cb_end:
+                    source_fillers.append((
+                        src_start + max(0.0, fs - cb_start),
+                        src_start + max(0.0, fe - cb_start),
+                    ))
+                    break
+        if source_fillers:
+            logger.info(f"{log_prefix}Filler (via concat): {len(source_fillers)} kata terdeteksi")
+        return source_fillers
+    finally:
+        if os.path.exists(tmp_concat):
+            os.remove(tmp_concat)
 
 
 def _merge_close_segments(segments: List[Tuple[float, float]], gap: float) -> List[Tuple[float, float]]:
@@ -1300,12 +1416,114 @@ def extract_audio_from_source(source: str, output_path: str, job_id: str = "") -
 # ==========================================
 # 6c. AUDIO TRANSCRIPTION WITH WORD TIMESTAMPS
 # ==========================================
-def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> Tuple[str, List[Dict]]:
+# Paralel chunking: audio >10 menit dipotong ~5 menit/chunk, ditranskrip
+# serentak oleh 4 thread, lalu di-stitch dengan offset. Tanpa _whisper_lock
+# karena ctranslate2 thread-safe — lock justru akan meng-serialkan.
+WHISPER_CHUNK_SEC = 300          # 1 chunk = 5 menit
+WHISPER_MAX_WORKERS = 4
+
+
+def _heartbeat_ticker(progress_cb: Optional[Callable[[float, str], None]],
+                      frac: float, base_desc: str,
+                      interval: int = 25, log_prefix: str = "") -> threading.Event:
+    """Thread pengaman: selagi operasi panjang (ffmpeg/Whisper/Groq) berjalan,
+    update progress tiap `interval` detik supaya (a) user melihat "masih hidup",
+    (b) watchdog API tak mencabut job karena heartbeat lama tak ter-update.
+    Return Event yang di-set untuk menghentikan thread."""
+    stop = threading.Event()
+    if not progress_cb:
+        return stop
+
+    def _loop() -> None:
+        n = 0
+        t0 = time.time()
+        while not stop.wait(interval):
+            n += 1
+            el = int(time.time() - t0)
+            mm, ss = divmod(el, 60)
+            progress_cb(min(frac + 0.01 * n, 0.99),
+                        f"{base_desc} — berjalan {mm}m {ss:02d}s")
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+    return stop
+
+
+def _transcribe_chunked(audio_path: str, language: str, log_prefix: str = "",
+                       progress_cb: Optional[Callable[[float, str], None]] = None
+                       ) -> Optional[Tuple[str, List[Dict]]]:
+    """Transkripsi paralel audio panjang. Return (transcript, words) atau None
+    bila audio pendek (<= 1 chunk) / gagal — pemanggil wajib fallback serial."""
+    global whisper_model
+    if whisper_model is None:
+        return None
+    try:
+        from faster_whisper.audio import decode_audio
+        audio = decode_audio(audio_path, sampling_rate=16000)
+        chunk_samples = WHISPER_CHUNK_SEC * 16000
+        n_chunks = max(1, math.ceil(len(audio) / chunk_samples))
+        if n_chunks <= 1:
+            return None  # pendek: serial lebih efisien
+
+        def _run(idx: int) -> Tuple[List[str], List[Dict]]:
+            off = idx * WHISPER_CHUNK_SEC
+            chunk = audio[idx * chunk_samples:(idx + 1) * chunk_samples]
+            segs, _info = whisper_model.transcribe(
+                chunk,
+                beam_size=1,
+                language=language,
+                word_timestamps=True,
+                vad_filter=VAD_FILTER,
+            )
+            lines, wds = [], []
+            for seg in segs:
+                lines.append(f"[{seg.start + off:.2f}s - {seg.end + off:.2f}s] {seg.text.strip()}")
+                for w in (seg.words or []):
+                    wds.append({
+                        'word': w.word,
+                        'start': w.start + off,
+                        'end': w.end + off,
+                        'confidence': w.probability,
+                    })
+            return lines, wds
+
+        full_segments: List[str] = []
+        words: List[Dict] = []
+        # shortcut: kata di batas chunk bisa terbelah — tak masalah untuk
+        # memotong klip; upgrade (overlap chunk) bila kualitas jadi masalah.
+        with ThreadPoolExecutor(max_workers=min(WHISPER_MAX_WORKERS, n_chunks)) as pool:
+            futures = [pool.submit(_run, i) for i in range(n_chunks)]
+            # Heartbeat: transkripsi paralel bisa berlamaan — update tiap
+            # 25 dtk agar watchdog tak mencabut job & user melihat "hidup".
+            stop_hb = _heartbeat_ticker(
+                progress_cb, 0.3, "🎙️ Transkripsi chunk paralel berjalan", log_prefix=log_prefix)
+            try:
+                for i, f in enumerate(futures):
+                    lines, wds = f.result()  # urut indeks → urutan sudah benar
+                    full_segments.extend(lines)
+                    words.extend(wds)
+                    logger.info(f"{log_prefix}Chunk {i + 1}/{n_chunks} selesai ({len(wds)} kata)")
+                    if progress_cb:
+                        progress_cb(0.3 + 0.6 * (i + 1) / n_chunks,
+                                    f"🎙️ Chunk {i + 1}/{n_chunks} transkrip selesai ({len(wds)} kata)")
+            finally:
+                stop_hb.set()
+        words.sort(key=lambda w: w['start'])
+        return "\n".join(full_segments) + "\n", words
+    except Exception as e:
+        logger.warning(f"{log_prefix}Transkripsi paralel gagal ({e}), fallback serial.")
+        return None
+
+
+def transcribe_audio_full(audio_path: str, language: str, job_id: str = "",
+                          progress_cb: Optional[Callable[[float, str], None]] = None) -> Tuple[str, List[Dict]]:
     """
     Transkripsi audio penuh dengan word-level timestamps.
     Return: (full_transcript_text, word_segments)
     
     word_segments = [{'word': '...', 'start': 1.23, 'end': 1.45, 'confidence': 0.99}, ...]
+    
+    progress_cb(frac, desc): opsional — fraksi relatif 0-1 di stage transkripsi.
     """
     log_prefix = f"[{job_id}] " if job_id else ""
     
@@ -1334,15 +1552,27 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
         from groq import Groq
         client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
         
+        def _p(frac: float, msg: str) -> None:
+            if progress_cb:
+                progress_cb(frac, msg)
+
         try:
-            with open(audio_path, "rb") as f:
-                response = client.audio.transcriptions.create(
-                    file=(os.path.basename(audio_path), f.read()),
-                    model=GROQ_MODEL,
-                    language=language,
-                    response_format="verbose_json",
-                    timestamp_granularities=["word", "segment"]
-                )
+            # Upload + inference Groq memblokir thread — heartbeat agar
+            # watchdog tidak menganggap job macet di stage transkripsi.
+            stop_hb = _heartbeat_ticker(progress_cb, 0.3, "🎙️ Transkripsi Groq berjalan", log_prefix=log_prefix)
+            _p(0.2, "🎙️ Mengirim audio ke Groq (Whisper API)...")
+            try:
+                with open(audio_path, "rb") as f:
+                    response = client.audio.transcriptions.create(
+                        file=(os.path.basename(audio_path), f.read()),
+                        model=GROQ_MODEL,
+                        language=language,
+                        response_format="verbose_json",
+                        timestamp_granularities=["word", "segment"]
+                    )
+            finally:
+                stop_hb.set()
+            _p(0.9, "🎙️ Hasil Groq diterima — merapikan word timestamps...")
             
             # Build full transcript text
             full_text = response.text if hasattr(response, 'text') else ""
@@ -1378,36 +1608,59 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
         # Local Whisper (faster-whisper)
         global whisper_model
         ensure_whisper_model()
+
+        def _p(frac: float, msg: str) -> None:
+            if progress_cb:
+                progress_cb(frac, msg)
+
+        # Audio panjang di GPU: paralel chunking (~4x lebih cepat).
+        # Hanya saat bukan CPU fallback (di CPU, thread konten GIL & inti).
+        if not WHISPER_CPU_FALLBACK:
+            _p(0.1, "🎙️ Transkripsi paralel chunking (5 mnt/chunk, 4 thread)...")
+            parallel = _transcribe_chunked(audio_path, language, log_prefix, progress_cb)
+            if parallel is not None:
+                transcript_text, words = parallel
+                logger.info(f"{log_prefix}Transkripsi lokal paralel selesai: {len(words)} kata")
+                _p(1.0, f"✅ Transkripsi paralel selesai: {len(words)} kata")
+                return transcript_text, words
+            # pendek / gagal -> lanjut serial di bawah
+
+        _p(0.1, "🎙️ Transkripsi lokal berjalan (ini tahap terlama)...")
         with _whisper_lock:
+            # Transkripsi serial memblokir lama — heartbeat tiap 25 dtk agar
+            # watchdog tidak mencabut job & user melihat "masih hidup".
+            stop_hb = _heartbeat_ticker(progress_cb, 0.2, "🎙️ Transkripsi Whisper lokal berjalan", log_prefix=log_prefix)
             try:
                 segments, info = whisper_model.transcribe(
                     audio_path,
-                    beam_size=5,
+                    beam_size=1,
                     language=language,
                     word_timestamps=True,
                     vad_filter=VAD_FILTER,
                 )
-                
-                full_segments = []
-                words = []
-                for seg in segments:
-                    full_segments.append(f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}")
-                    if seg.words:
-                        for w in seg.words:
-                            words.append({
-                                'word': w.word,
-                                'start': w.start,
-                                'end': w.end,
-                                'confidence': w.probability
-                            })
-                
-                transcript_text = "\n".join(full_segments) + "\n"
-                logger.info(f"{log_prefix}Transkripsi lokal selesai: {len(words)} kata, {len(full_segments)} segmen")
-                return transcript_text, words
-                
             except Exception as e:
                 logger.error(f"{log_prefix}Transkripsi lokal gagal: {e}")
                 raise
+            finally:
+                stop_hb.set()
+
+            full_segments = []
+            words = []
+            for seg in segments:
+                full_segments.append(f"[{seg.start:.2f}s - {seg.end:.2f}s] {seg.text.strip()}")
+                if seg.words:
+                    for w in seg.words:
+                        words.append({
+                            'word': w.word,
+                            'start': w.start,
+                            'end': w.end,
+                            'confidence': w.probability
+                        })
+
+            transcript_text = "\n".join(full_segments) + "\n"
+            logger.info(f"{log_prefix}Transkripsi lokal selesai: {len(words)} kata, {len(full_segments)} segmen")
+            _p(1.0, f"✅ Transkripsi lokal selesai: {len(words)} kata")
+            return transcript_text, words
 
 
 # ==========================================
@@ -2747,6 +3000,15 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         if duration and duration > MAX_VIDEO_MINUTES * 60:
             return f"❌ Audio terlalu panjang ({duration/60:.1f} menit, maks {MAX_VIDEO_MINUTES}).", {}
         
+        # Estimasi total proses (informasi untuk user). Faktor kasar per
+        # backend STT × durasi audio + ~4 mnt untuk cleaning/analisis/kliping.
+        # shortcut: faktor statis; kalibrasi ulang bila sering meleset.
+        if duration:
+            _stt = get_backend("stt")
+            _f = {"groq": 0.2, "whisper": 1.8 if WHISPER_CPU_FALLBACK else 0.4}.get(_stt, 1.0)
+            _est_mnt = (duration * _f + 240) / 60
+            progress(0.08, desc=f"⏱️ Audio {duration/60:.0f} mnt — estimasi total proses ±{_est_mnt:.0f} mnt (STT: {_stt})")
+        
         # --- STAGE 2: EXTRACT & CLEAN AUDIO ---
         progress(0.10, desc="🎵 Mengekstrak audio...")
         raw_audio_path = str(job_dir / "raw_audio.mp3")
@@ -2754,7 +3016,11 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         if not extract_audio_from_source(source_file, raw_audio_path, job_id):
             return "❌ Gagal mengekstrak audio.", {}
         
-        progress(0.20, desc="🔧 Membersihkan audio (noise reduction, normalisasi, hapus filler)...")
+        # Pita cleaning: 20% -> 38%. Sub-step di dalam clean_audio_full
+        # melapor ke sini supaya log progress informatif (bukan stuck).
+        def _clean_prog(frac, desc):
+            progress(0.20 + 0.18 * frac, desc=desc)
+        progress(0.20, desc="🔧 Membersihkan audio (denoise, normalisasi, hapus filler)...")
         master_audio_path = str(job_dir / "master_audio.mp3")
         
         # time_map.json (koordinat source) ditulis agar Generate Video bisa
@@ -2763,6 +3029,7 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
             raw_audio_path, master_audio_path, job_id,
             time_map_path=str(job_dir / "time_map.json"),
             language=stt_language,
+            progress_cb=_clean_prog,
         ):
             return "❌ Gagal membersihkan audio.", {}
         
@@ -2775,6 +3042,10 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         logger.info(f"[{job_id}] Master audio: {master_duration or 0:.1f}s")
         
         # --- STAGE 3: TRANSCRIPTION WITH WORD TIMESTAMPS ---
+        # Pita transkripsi: 40% -> 58% (heartbeat tiap 25 dtk di dalam
+        # transcribe_audio_full agar job panjang tak dianggap macet).
+        def _trans_prog(frac, desc):
+            progress(0.40 + 0.18 * frac, desc=desc)
         progress(0.40, desc="🎙️ Transkripsi audio penuh (word-level)...")
         
         segment_transcript = load_cached_transcript(cache_key_str) if cache_key_str else None
@@ -2783,7 +3054,8 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         if segment_transcript is None:
             try:
                 segment_transcript, word_segments = transcribe_audio_full(
-                    master_audio_path, stt_language, job_id
+                    master_audio_path, stt_language, job_id,
+                    progress_cb=_trans_prog,
                 )
             except Exception as e:
                 logger.error(f"[{job_id}] Transkripsi gagal: {e}")

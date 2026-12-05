@@ -21,11 +21,19 @@ function lineClass(t: string): string {
   return "text-white/70";
 }
 
+// Ringkas detik jadi "X mnt Y dtk" — untuk tampilan sisa waktu.
+function fmtEta(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return m > 0 ? `${m} mnt ${s} dtk` : `${s} dtk`;
+}
+
 export default function ProcessPage() {
   const { jobId } = useParams<{ jobId: string }>();
   const router = useRouter();
   const [percent, setPercent] = useState(0);
   const [desc, setDesc] = useState("Menyiapkan...");
+  const [etaSec, setEtaSec] = useState<number | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [logOpen, setLogOpen] = useState(true);
@@ -66,6 +74,8 @@ export default function ProcessPage() {
       if (ev.type === "progress") {
         if (typeof ev.percent === "number") setPercent(ev.percent);
         if (ev.desc) setDesc(ev.desc);
+        if (typeof ev.eta_sec === "number") setEtaSec(ev.eta_sec);
+        else setEtaSec(null);
         if (ev.log) {
           setLogs((prev) => [
             ...prev,
@@ -112,6 +122,12 @@ export default function ProcessPage() {
             <div className="flex shrink-0 flex-col items-center">
               <CircularProgress percent={percent} />
               <p className="mt-5 max-w-[260px] text-center text-sm text-white/70">{desc}</p>
+              {etaSec !== null && percent < 100 && (
+                <p className="mt-1.5 max-w-[260px] text-center text-xs tabular-nums text-white/40">
+                  sisa ±{fmtEta(etaSec)} · selesai ±
+                  {new Date(Date.now() + etaSec * 1000).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
+                </p>
+              )}
             </div>
             <div className="w-full flex-1">
               <StageBars percent={percent} stages={isAudioJob ? AUDIO_STAGES : STAGES} />
