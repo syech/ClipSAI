@@ -30,8 +30,8 @@ ai:
   # dibalas 404 model_not_found. "openai/gpt-oss-120b" tersedia di free tier.
   # Alternatif lebih ringan/cepat: "openai/gpt-oss-20b".
   groq_llm_model: "openai/gpt-oss-120b"
-  groq_max_chars_single_call: 5000   # Threshold single-call (konservatif untuk TPM 12k)
-  groq_tpm_limit: 12000              # Token per menit (free tier)
+  groq_max_chars_single_call: 5000   # Threshold single-call
+  groq_tpm_limit: 8000              # Token per menit (limit akun Groq: gpt-oss 8K TPM)
   groq_tpm_safety_margin: 0.75       # Sisakan 25% headroom
   groq_rate_limit_max_wait_seconds: 70 # Maks tunggu kuota TPM sebelum fallback ke Ollama.
                                        # Harus > jendela 60s rate limiter: menunggu ~60s di

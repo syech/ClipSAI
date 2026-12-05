@@ -1666,7 +1666,8 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "",
 # ==========================================
 # 6d. AUDIO LLM ANALYSIS (Auto Clips from Transcript)
 # ==========================================
-def analyze_audio_transcript(transcript: str, content_type: str, duration_mode: str, job_id: str = "") -> List[Dict]:
+def analyze_audio_transcript(transcript: str, content_type: str, duration_mode: str,
+                             job_id: str = "", progress_cb=None) -> List[Dict]:
     """
     Analisis transkrip audio untuk mencari momen-momen viral (auto clips).
     Mirip dengan video analysis tapi tanpa face tracking.
@@ -1695,10 +1696,15 @@ def analyze_audio_transcript(transcript: str, content_type: str, duration_mode: 
     logger.info(f"{log_prefix}Audio analysis: {len(chunks)} chunks, target {num_clips_target} clips")
     
     # Parallel analysis
+    def _chunk_prog(c, t):
+        logger.info(f"{log_prefix}Audio chunk {c}/{t} done")
+        if progress_cb:
+            progress_cb(c, t)
+
     all_clips = analyze_chunks_parallel(
         chunk_processor, chunks, profile, num_clips_target,
         duration_instruction,
-        progress_cb=lambda c, t: logger.info(f"{log_prefix}Audio chunk {c}/{t} done")
+        progress_cb=_chunk_prog
     )
     
     # Select best
@@ -3006,8 +3012,16 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         if duration:
             _stt = get_backend("stt")
             _f = {"groq": 0.2, "whisper": 1.8 if WHISPER_CPU_FALLBACK else 0.4}.get(_stt, 1.0)
+            _lbl = _stt
+            # Mirror transcribe_audio_full: groq + audio > limit → jalan pakai
+            # Whisper lokal, jadi estimasi juga harus pakai faktor whisper.
+            if _stt == "groq":
+                _max_g = config['ai'].get('groq_max_audio_duration_sec', 300) or 0
+                if _max_g > 0 and duration > _max_g:
+                    _f = 1.8 if WHISPER_CPU_FALLBACK else 0.4
+                    _lbl = "whisper (groq fallback)"
             _est_mnt = (duration * _f + 240) / 60
-            progress(0.08, desc=f"⏱️ Audio {duration/60:.0f} mnt — estimasi total proses ±{_est_mnt:.0f} mnt (STT: {_stt})")
+            progress(0.08, desc=f"⏱️ Audio {duration/60:.0f} mnt — estimasi total proses ±{_est_mnt:.0f} mnt (STT: {_lbl})")
         
         # --- STAGE 2: EXTRACT & CLEAN AUDIO ---
         progress(0.10, desc="🎵 Mengekstrak audio...")
@@ -3081,7 +3095,14 @@ def process_audio_pipeline(url_or_file: str, duration_mode: str, content_type: s
         # --- STAGE 4: AI ANALYSIS (AUTO CLIPS) ---
         progress(0.60, desc=f"🧠 AI menganalisis untuk cari momen viral ({content_type})...")
         
-        auto_clips = analyze_audio_transcript(segment_transcript, content_type, duration_mode, job_id)
+        # Sub-progress per chunk di pita 60%->79% supaya stage LLM yang
+        # lama (antre TPM) tak terlihat stuck di 60%.
+        auto_clips = analyze_audio_transcript(
+            segment_transcript, content_type, duration_mode, job_id,
+            progress_cb=lambda c, t: progress(
+                0.60 + 0.19 * (c / t),
+                desc=f"🧠 AI menganalisis bagian {c}/{t}..."),
+        )
         
         if not auto_clips:
             return "⚠️ Tidak ada momen viral yang ditemukan.", {}
