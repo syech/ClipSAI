@@ -61,6 +61,18 @@ berikut: `docs/STATUS.md` — **baca di awal sesi baru**.
 - Eksplorasi ("siapa memanggil X?") → `graphify query "..."`;
   edit terarah → `grep`/`read` langsung.
 
+## SOP 3 Alat (ponytail + graphify + caveman)
+
+- **Ponytail** (plugin, selalu aktif): setiap perubahan kode = perubahan
+  terkecil yang lengkap; tanpa abstraksi/opsi/boilerplate yang tak diminta.
+- **Graphify**: aturan seksi atas tetap (update bila ada commit kode setelah
+  `graphify-out/graph.json`; eksplorasi → `graphify query`; edit terarah → grep).
+- **Caveman**: output tool/payload panjang (> ~50 baris) yang akan dibaca
+  berulang → `caveman_compress` dulu sebelum masuk konteks; pulihkan aslinya
+  via `caveman_retrieve` (handle dikembalikan saat compress). Output shell
+  otomatis dipadatkan plugin `caveman-shrink` (aktif dari sesi OpenCode baru;
+  uninstall: `caveman tools hooks uninstall opencode`).
+
 ## Verifikasi sebelum commit
 
 ```bash
