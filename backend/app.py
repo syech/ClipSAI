@@ -168,7 +168,7 @@ def load_config(path: Path) -> dict:
     app.setdefault("server_port", 7860)
     app.setdefault("output_dir", "output_clips")
     app.setdefault("max_video_minutes", 180)
-    app.setdefault("max_concurrent_jobs", 1)
+    app.setdefault("max_concurrent_jobs", 3)
     app.setdefault("cut_workers", 3)
     app.setdefault("cache_transcripts", True)
     app.setdefault("cache_max_age_hours", 24)
