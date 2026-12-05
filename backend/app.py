@@ -1309,25 +1309,25 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
     """
     log_prefix = f"[{job_id}] " if job_id else ""
     
-    # Cek durasi: audio terlalu panjang buat Groq → skip ke Whisper lokal
-    # (fix error 413 Payload Too Large saat audio > batas max)
+    # Cek durasi + ukuran file: terlalu besar buat Groq → fallback Whisper lokal
+    # (fix error 413 Payload Too Large)
     use_groq = get_backend("stt") == "groq"
     if use_groq:
         max_groq_sec = config['ai'].get('groq_max_audio_duration_sec', 300) or 0
         if max_groq_sec > 0:
+            dur = get_video_duration(audio_path)
+            if dur and dur > max_groq_sec:
+                logger.info(f"{log_prefix}Audio {dur:.1f}s > batas Groq {max_groq_sec}s, fallback ke Whisper lokal")
+                use_groq = False
+        # Ukuran file juga bisa trigger 413 (Groq limit ~24MB)
+        if use_groq:
             try:
-                import subprocess
-                result = subprocess.run(
-                    ["ffprobe", "-v", "quiet", "-show_entries",
-                     "format=duration", "-of", "default_noprint_wrappers=1", audio_path],
-                    capture_output=True, text=True, timeout=30
-                )
-                dur_sec = float(result.stdout.strip().split('\n')[0]) if result.stdout.strip() else 0
-                if dur_sec > max_groq_sec:
-                    logger.info(f"{log_prefix}Audio {dur_sec:.1f}s > batas Groq {max_groq_sec}s, fallback ke Whisper lokal")
+                fsize_mb = os.path.getsize(audio_path) / (1024 * 1024)
+                if fsize_mb > 20:
+                    logger.info(f"{log_prefix}File {fsize_mb:.1f}MB > 20MB, fallback ke Whisper lokal")
                     use_groq = False
             except Exception:
-                pass  # ffprobe gagal, lanjutkan dengan Groq
+                pass
     
     if use_groq:
         # Groq Whisper API - support word timestamps via verbose_json
@@ -1558,28 +1558,24 @@ def transcribe_with_groq(audio_path: str, job_id: str,
     """
     from groq import Groq
 
-    # --- TAMBAHAN: Cek durasi audio sebelum request ke Groq ---
-    # Jika audio lebih panjang dari batas maksimal, pindah ke Whisper lokal
+    # --- Cek durasi + ukuran file sebelum request ke Groq ---
+    # Jika audio lebih panjang/dari dari batas, fallback ke Whisper lokal
     # agar tidak error 413 Payload Too Large
     max_sec = config['ai'].get('groq_max_audio_duration_sec', 300) or 0
     if max_sec > 0:
-        import subprocess
-        # Dapatkan durasi audio pakai ffprobe/ffmpeg
-        try:
-            result = subprocess.run(
-                ["ffprobe", "-v", "quiet", "-show_entries",
-                 "format=duration", "-of", "default_noprint_wrappers=1", audio_path],
-                capture_output=True, text=True, timeout=30
-            )
-            dur_sec = float(result.stdout.strip().split('\n')[0]) if result.stdout.strip() else 0
-            logger.info(f"[{job_id}] Audio duration: {dur_sec:.1f}s, max allowed: {max_sec}s")
-            if dur_sec > max_sec:
-                logger.info(f"[{job_id}] Audio > max duration for Groq ({dur_sec:.1f}s > {max_sec}s), fallback ke Whisper lokal")
-                # Return None agar panggilnya pake Whisper lokal
-                return None
-        except Exception:
-            # Kalau gagal dapat durasi, lanjutkan dengan Groq biasa
-            pass
+        dur_sec = get_video_duration(audio_path)
+        logger.info(f"[{job_id}] Audio duration: {dur_sec or 0:.1f}s, max allowed: {max_sec}s")
+        if dur_sec and dur_sec > max_sec:
+            logger.info(f"[{job_id}] Audio > max duration for Groq ({dur_sec:.1f}s > {max_sec}s), fallback ke Whisper lokal")
+            return None
+    # Ukuran file juga bisa trigger 413 (Groq limit ~24MB)
+    try:
+        fsize_mb = os.path.getsize(audio_path) / (1024 * 1024)
+        if fsize_mb > 20:
+            logger.info(f"[{job_id}] File {fsize_mb:.1f}MB > 20MB, fallback ke Whisper lokal")
+            return None
+    except Exception:
+        pass
     # -------------------------------------------------------
 
     from groq import Groq
