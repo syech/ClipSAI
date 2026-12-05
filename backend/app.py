@@ -145,6 +145,9 @@ def load_config(path: Path) -> dict:
     ai.setdefault("groq_language", "id")
     ai.setdefault("groq_timeout_seconds", 60)
     ai.setdefault("groq_retries", 3)
+    # Batas durasi audio maksimum yang dikirim ke Groq (detik)
+    # Jika audio lebih panjang, otomatis pindah ke Whisper lokal
+    ai.setdefault("groq_max_audio_duration_sec", 300)  # default 5 menit
     ai.setdefault("whisper_model", "medium")
     ai.setdefault("whisper_model_cpu", "small")  # model lebih kecil saat fallback CPU (lebih cepat di perangkat lemah)
     ai.setdefault("whisper_device", "cuda")
@@ -1535,6 +1538,32 @@ def transcribe_with_groq(audio_path: str, job_id: str,
     """
     from groq import Groq
 
+    # --- TAMBAHAN: Cek durasi audio sebelum request ke Groq ---
+    # Jika audio lebih panjang dari batas maksimal, pindah ke Whisper lokal
+    # agar tidak error 413 Payload Too Large
+    max_sec = config['ai'].get('groq_max_audio_duration_sec', 300) or 0
+    if max_sec > 0:
+        import subprocess
+        # Dapatkan durasi audio pakai ffprobe/ffmpeg
+        try:
+            result = subprocess.run(
+                ["ffprobe", "-v", "quiet", "-show_entries",
+                 "format=duration", "-of", "default_noprint_wrappers=1", audio_path],
+                capture_output=True, text=True, timeout=30
+            )
+            dur_sec = float(result.stdout.strip().split('\n')[0]) if result.stdout.strip() else 0
+            logger.info(f"[{job_id}] Audio duration: {dur_sec:.1f}s, max allowed: {max_sec}s")
+            if dur_sec > max_sec:
+                logger.info(f"[{job_id}] Audio > max duration for Groq ({dur_sec:.1f}s > {max_sec}s), fallback ke Whisper lokal")
+                # Return None agar panggilnya pake Whisper lokal
+                return None
+        except Exception:
+            # Kalau gagal dapat durasi, lanjutkan dengan Groq biasa
+            pass
+    # -------------------------------------------------------
+
+    from groq import Groq
+
     lang = language or GROQ_LANGUAGE or None
     GROQ_FILE_LIMIT = 24 * 1024 * 1024  # 24MB safe limit
     client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
@@ -2386,7 +2415,17 @@ def process_clip_pipeline(url_or_file: str, duration_mode: str, content_type: st
                         os.remove(audio_path)
 
                 if segment_transcript is None:
-                    return "❌ Transkripsi Groq gagal. Cek log untuk detail.", []
+                    # Fallback ke Whisper lokal (misal audio terlalu lama buat Groq,
+                    # atau error 413 Payload Too Large)
+                    if get_backend("stt") == "groq":
+                        progress(0.15, desc="🖥️ Transkripsi via Whisper lokal (batas durasi Groq)...")
+                        try:
+                            segment_transcript = transcribe_local(source_file, stt_language)
+                        except Exception as e:
+                            logger.warning(f"[{job_id}] Whisper lokal juga gagal: {e}")
+                            segment_transcript = None
+                    if segment_transcript is None:
+                        return "❌ Transkripsi Groq gagal. Cek log untuk detail.", []
 
             # 4) Whisper lokal sebagai jaring pengaman terakhir (backend groq).
             if segment_transcript is None and get_backend("stt") != "whisper":
