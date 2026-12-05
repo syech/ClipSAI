@@ -1309,7 +1309,27 @@ def transcribe_audio_full(audio_path: str, language: str, job_id: str = "") -> T
     """
     log_prefix = f"[{job_id}] " if job_id else ""
     
-    if get_backend("stt") == "groq":
+    # Cek durasi: audio terlalu panjang buat Groq → skip ke Whisper lokal
+    # (fix error 413 Payload Too Large saat audio > batas max)
+    use_groq = get_backend("stt") == "groq"
+    if use_groq:
+        max_groq_sec = config['ai'].get('groq_max_audio_duration_sec', 300) or 0
+        if max_groq_sec > 0:
+            try:
+                import subprocess
+                result = subprocess.run(
+                    ["ffprobe", "-v", "quiet", "-show_entries",
+                     "format=duration", "-of", "default_noprint_wrappers=1", audio_path],
+                    capture_output=True, text=True, timeout=30
+                )
+                dur_sec = float(result.stdout.strip().split('\n')[0]) if result.stdout.strip() else 0
+                if dur_sec > max_groq_sec:
+                    logger.info(f"{log_prefix}Audio {dur_sec:.1f}s > batas Groq {max_groq_sec}s, fallback ke Whisper lokal")
+                    use_groq = False
+            except Exception:
+                pass  # ffprobe gagal, lanjutkan dengan Groq
+    
+    if use_groq:
         # Groq Whisper API - support word timestamps via verbose_json
         from groq import Groq
         client = Groq(api_key=get_groq_key(), timeout=GROQ_TIMEOUT)
